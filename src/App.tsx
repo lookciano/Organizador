@@ -859,22 +859,30 @@ export function SecondBrainView({ projectId, onOpenSource }: { projectId: string
   const [question,setQuestion] = useState("");
   const [turns,setTurns] = useState<KnowledgeTurn[]>([]);
   const [error,setError] = useState("");
+  const [asking,setAsking] = useState(false);
+  const [deep,setDeep] = useState(false);
   const [originals,setOriginals] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const analysis=useProjectAnalysis<KnowledgeAnswer>(projectId,(prompt,result)=>{setTurns(old=>[...old,{question:prompt,answer:result}]);setQuestion("");});
-  const busy=analysis.busy || analysis.pending;
+  const analysis=useProjectAnalysis<KnowledgeAnswer>(projectId,(prompt,result)=>{setTurns(old=>[...old,{question:prompt,answer:result}]);setQuestion(old=>old.trim()===prompt?"":old);});
+  const busy=asking || (deep && (analysis.busy || analysis.pending));
   const ask = async (event: React.FormEvent) => {
     event.preventDefault();if(busy)return;setError("");
     const prompt=question.trim();
     if(prompt.length<3){setError("Escreva uma instrução com pelo menos três caracteres.");return;}
     let chars=0;
-    const history=turns.filter(t=>t.answer.status==='answered').slice(-6).map(t=>({question:t.question,answer:knowledgeText(t.answer,false).slice(0,12000)})).reverse().filter(t=>{chars+=t.question.length+t.answer.length;return chars<=40000;}).reverse();
-    await analysis.start({question:prompt,history,originals});
+    const history=turns.filter(t=>t.answer.status==='answered').slice(-4).map(t=>({question:t.question,answer:knowledgeText(t.answer,false).slice(0,3000)})).reverse().filter(t=>{chars+=t.question.length+t.answer.length;return chars<=8000;}).reverse();
+    if(deep || originals){await analysis.start({question:prompt,history,originals});return;}
+    setAsking(true);
+    try {
+      const answer=await post<KnowledgeAnswer>(`/api/projects/${projectId}/knowledge/ask`,{question:prompt,history});
+      setTurns(old=>[...old,{question:prompt,answer}]);setQuestion("");
+    } catch(cause){setError(cause instanceof Error?cause.message:"Não foi possível responder agora.");}
+    finally{setAsking(false);}
   };
   const kindName: Record<string,string> = {assunto:"Assunto",historico:"Histórico",fonte:"Documento ou registro",contexto:"Contexto",sintese:"Síntese do Relatório vivo",resumo:"Resumo executivo",estrutura:"Estrutura do projeto",projeto:"Projeto",tarefa:"Tarefa da sala"};
-  const prompts=["Leia as sínteses e compare as ações necessárias com as tarefas da sala. Mostre o que já existe, o que precisa atualizar e possíveis novas tarefas.","Resuma as principais pendências do projeto.","Me fale tudo sobre o cubículo de Ceará-Mirim."];
+  const prompts=["Quais ações e responsáveis aparecem nas sínteses do Relatório vivo?","Resuma as principais pendências do projeto.","Me fale tudo sobre o cubículo de Ceará-Mirim."];
   return <div className="knowledge-view conversation-view">
-    <header className="knowledge-heading"><div><span className="eyebrow">SEGUNDO CÉREBRO</span><h1>Converse com o projeto</h1><p>Converse a partir de todas as sínteses e resumos atuais do Relatório vivo, considerando a estrutura e o contexto do projeto. Peça também comparações com as tarefas da sala.</p></div><button className="button secondary" disabled={busy || !turns.length} onClick={()=>{setTurns([]);setQuestion("");setError("");composer.current?.focus();}}>Nova conversa</button></header>
+    <header className="knowledge-heading"><div><span className="eyebrow">SEGUNDO CÉREBRO</span><h1>Converse com o projeto</h1><p>Pergunte, peça relatórios ou organize ações a partir das sínteses e dos resumos salvos no Relatório vivo. Continue a conversa para ajustar a resposta.</p></div><button className="button secondary" disabled={busy || !turns.length} onClick={()=>{setTurns([]);setQuestion("");setError("");composer.current?.focus();}}>Nova conversa</button></header>
     {!turns.length && !busy && <section className="panel knowledge-welcome"><h2>O que vamos organizar?</h2><p>Escreva o que precisa e como quer receber a resposta. Depois, você pode pedir ajustes na mesma conversa.</p><div className="knowledge-suggestions">{prompts.map(p=><button key={p} onClick={()=>{setQuestion(p);composer.current?.focus();}}>{p}</button>)}</div></section>}
     <div className="knowledge-conversation" aria-label="Conversa com o projeto">
       {turns.map(({question:prompt,answer},turnIndex)=>{
@@ -901,12 +909,13 @@ export function SecondBrainView({ projectId, onOpenSource }: { projectId: string
         </article>;
       })}
       {analysis.pending && analysis.job && <div className="knowledge-turn"><div className="knowledge-user"><small>VOCÊ</small><p>{analysis.job.question}</p></div><AnalysisProgress progress={analysis.job.progress} paused={analysis.job.state==='paused'} onResume={()=>void analysis.resume()} onStaged={()=>void analysis.resume('staged')} onCancel={()=>void analysis.cancel()}/></div>}
+      {asking && <p role="status">Consultando o Relatório vivo…</p>}
       {analysis.loading && <p role="status">Preparando a consulta…</p>}
     </div>
     <section className="panel knowledge-question knowledge-composer">
-      <form onSubmit={ask}><label htmlFor="knowledge-question">{turns.length?"Continue a conversa":"O que você quer fazer?"}</label><textarea ref={composer} id="knowledge-question" maxLength={4000} rows={3} value={question} onChange={e=>setQuestion(e.target.value)} placeholder={turns.length?"Agora organize por responsável e destaque o que está sem prazo…":"Ex.: crie uma tabela de tarefas com base nas sínteses, com responsáveis e prazos."} disabled={busy}/><label className="check-row analysis-originals"><input type="checkbox" checked={originals} onChange={e=>setOriginals(e.target.checked)} disabled={busy}/>Incluir também os documentos originais nesta consulta</label><div className="knowledge-send"><small>Listas de tarefas são propostas para revisão. Nenhuma tarefa é cadastrada automaticamente.</small><button className="button primary" disabled={busy} type="submit">{analysis.job?.state==='paused'?"Análise pausada":busy?"Preparando resposta…":"Enviar mensagem"}</button></div></form>
+      <form onSubmit={ask}><label htmlFor="knowledge-question">{turns.length?"Continue a conversa":"O que você quer fazer?"}</label><textarea ref={composer} id="knowledge-question" maxLength={4000} rows={3} value={question} onChange={e=>setQuestion(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}} placeholder={turns.length?"Agora organize por responsável e destaque o que está sem prazo…":"Ex.: crie uma tabela de tarefas com base nas sínteses, com responsáveis e prazos."} disabled={busy}/><label className="check-row analysis-originals"><input type="checkbox" checked={deep} onChange={e=>{setDeep(e.target.checked);if(!e.target.checked)setOriginals(false);}} disabled={asking || analysis.busy}/>Análise detalhada de todo o Relatório vivo ou comparação com tarefas da sala</label>{deep && <label className="check-row analysis-originals"><input type="checkbox" checked={originals} onChange={e=>setOriginals(e.target.checked)} disabled={busy}/>Incluir também os documentos originais nesta análise</label>}<div className="knowledge-send"><small>Enter envia · Shift+Enter quebra linha. Tarefas propostas exigem revisão.</small><button className="button primary" disabled={busy} type="submit">{analysis.job?.state==='paused'?"Análise pausada":busy?"Preparando resposta…":"Enviar mensagem"}</button></div></form>
       {(error || analysis.error) && <p className="form-error" role="alert">{error || analysis.error}</p>}
-      <p className="knowledge-session-note">A leitura parte das sínteses e resumos salvos. Históricos detalhados e documentos originais entram quando solicitados. A última análise e seu progresso ficam salvos para você retomar. A conversa usa até seis respostas anteriores como contexto.</p>
+      <p className="knowledge-session-note">A conversa usa trechos relevantes das sínteses e dos resumos salvos. Para percorrer todo o relatório, consultar históricos ou comparar tarefas já cadastradas, selecione a análise detalhada. A conversa considera até quatro respostas anteriores.</p>
     </section>
   </div>;
 }

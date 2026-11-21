@@ -45,6 +45,39 @@ export function rankKnowledge(documents, question, expandedTerms = [], maxChars 
   return {sources:selected, omitted:candidates.length > selected.length};
 }
 
+// The conversational assistant reads the published Living Report, not the raw
+// uploads or the entire update history. Detailed analyses use a separate route.
+export async function loadLivingReportKnowledge(projectId, database = db()) {
+  const [nodes] = await database.execute('SELECT id,parent_id,title FROM structure_nodes WHERE project_id=? AND archived=0', [projectId]);
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const path = nodeId => {
+    const names = [], seen = new Set();
+    let node = byId.get(nodeId);
+    while (node && !seen.has(node.id)) { seen.add(node.id); names.unshift(node.title); node = byId.get(node.parent_id); }
+    return names.join(' › ');
+  };
+  const documents = [], warnings = [];
+  for (const [table, kind] of [['topic_summaries', 'sintese'], ['topic_executive_summaries', 'resumo']]) {
+    const [rows] = await database.execute(`SELECT s.node_id,s.summary,s.generated_at,s.analysis_status${kind === 'sintese' ? ',s.important_change' : ''} FROM ${table} s JOIN structure_nodes n ON n.id=s.node_id AND n.project_id=s.project_id WHERE s.project_id=? AND n.archived=0 AND s.summary<>'' ORDER BY s.node_id LIMIT 1001`, [projectId]);
+    if (rows.length > 1000) warnings.push('O Relatório vivo excede o limite desta consulta; refine o assunto para conferir os demais tópicos.');
+    for (const row of rows.slice(0, 1000)) {
+      documents.push({kind, id:row.node_id, node_id:row.node_id, title:path(row.node_id), created_at:row.generated_at,
+        text:[row.summary, row.important_change && `Mudança relevante: ${row.important_change}`].filter(Boolean).join('\n\n')});
+      if (row.analysis_status !== 'completed') warnings.push('Algumas sínteses ou resumos ainda estão em atualização. A resposta usa a última versão salva.');
+    }
+  }
+  return {documents, warnings:[...new Set(warnings)]};
+}
+
+export function livingReportQuery(question, history = []) {
+  const generic = new Set('acao acoes responsavel responsaveis prazo prazos tarefa tarefas tabela lista resumo resumos executivo executivos sintese sinteses relatorio vivo pendencia pendencias projeto projetos principal principais geral gerais panorama matriz matrizes organizar organize crie criar faca fazer mostre mostrar atualizacao atualizacoes informacao informacoes agora aparecem aparece existe existem salvos salvo base textos texto'.split(' '));
+  const specific = value => knowledgeTerms(value).filter(term => !generic.has(term));
+  const current = specific(question);
+  const previous = history.slice(-2).flatMap(turn => specific(turn.question));
+  const explicitBroad = /\b(projeto|geral|todas?|todos?|principais|panorama|matriz|relat[oó]rio|pend[eê]ncias)\b/i.test(question) && !current.length;
+  return {scope:explicitBroad || (!current.length && !previous.length) ? 'project' : 'focused', search_terms:[...new Set([...current,...previous])].slice(0,12)};
+}
+
 // All reads are scoped to the authenticated project. No credentials or binary files go to the LLM.
 export async function loadKnowledge(projectId, database = db()) {
   const warnings = [];

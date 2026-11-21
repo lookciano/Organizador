@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { db } from './db.mjs';
-import { loadKnowledge, selectKnowledge, validateKnowledgeBlocks, validateConversation } from './knowledge.mjs';
-import { planKnowledgeQuestion, answerKnowledgeQuestion } from './ai.mjs';
+import { loadLivingReportKnowledge, livingReportQuery, selectKnowledge, validateKnowledgeBlocks, validateConversation } from './knowledge.mjs';
+import { answerKnowledgeQuestion } from './ai.mjs';
 
 const clean = (value, max = 500) => String(value ?? '').trim().slice(0, max);
 const validDate = (value) => {
@@ -24,17 +24,16 @@ export function registerSecondBrainRoutes(app, requireUser, membership, run) {
     if(activeQuestions.has(req.user.id) || activeQuestions.size >= 3) return res.status(429).json({error:'Há uma consulta em andamento. Aguarde um momento e tente novamente.'});
     activeQuestions.add(req.user.id);
     try {
-      const {documents,warnings} = await loadKnowledge(req.params.projectId);
+      const {documents,warnings} = await loadLivingReportKnowledge(req.params.projectId);
       const hasAI = Boolean(process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY);
-      let plan = {};
-      const retrievalQuestion=[...history.map(t=>t.question),question].join(' ');
-      if(hasAI) try {plan=await planKnowledgeQuestion(question.trim(),history);} catch { warnings.push('A interpretação da pergunta ficou indisponível; a seleção usou as palavras da sua pergunta.'); }
-      const {sources,omitted} = selectKnowledge(documents,retrievalQuestion,plan);
-      if(omitted) warnings.push('A resposta usa uma seleção dos trechos mais relevantes. Consulte as fontes e refine a pergunta para aprofundar.');
-      if(!sources.length) return res.json({status:'no_evidence',paragraphs:[],sources:[],warnings,message:'Não encontrei evidências suficientes para essa pergunta nos textos consultados. Tente indicar o equipamento, local ou fornecedor.'});
+      if(!documents.length) return res.json({status:'no_evidence',blocks:[],paragraphs:[],sources:[],warnings,message:'O Relatório vivo ainda não tem sínteses ou resumos salvos para fundamentar a resposta.'});
+      const plan = livingReportQuery(question.trim(),history);
+      const {sources,omitted} = selectKnowledge(documents,plan.search_terms.join(' ') || question,plan);
+      if(omitted) warnings.push('A resposta usa uma seleção das sínteses e dos resumos. Refine o assunto ou peça uma análise detalhada para ampliar a leitura.');
+      if(!sources.length) return res.json({status:'no_evidence',blocks:[],paragraphs:[],sources:[],warnings,message:'Não encontrei esse assunto nas sínteses e nos resumos salvos. Indique outro nome de equipamento, local ou tópico.'});
       let blocks = [];
       if(hasAI) try {
-        const generated=await answerKnowledgeQuestion(question.trim(),sources,history);
+        const generated=await answerKnowledgeQuestion(question.trim(),sources,history,null,false,[],true);
         try {blocks=validateKnowledgeBlocks(generated,sources);} catch {
           console.warn('knowledge_answer_rejected: invalid_structure_or_citations');
           throw new Error('Invalid response');
