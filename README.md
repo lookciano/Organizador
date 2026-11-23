@@ -62,3 +62,20 @@ O servidor escuta `0.0.0.0:${PORT}` e oferece `/health` para verificação. Para
 ## Limites desta primeira versão
 
 Os arquivos são armazenados no TiDB Cloud junto aos dados do projeto, com limite de 5 MB por envio. A extração de texto de PDF, DOCX, TXT e Markdown aceita até 180 mil caracteres e PDF com até 200 páginas por arquivo. PDFs sem texto selecionável e imagens podem ser enviados pela Conversa diretamente ao modelo para leitura; documentos adicionados ao Contexto precisam ter texto extraível. A qualidade da análise depende da legibilidade do arquivo e dos recursos do modelo configurado. A matriz de comunicação mostra interlocutores e assuntos citados; canal e frequência devem ser definidos pelo grupo. A análise automática requer `OPENROUTER_API_KEY` ou `OPENAI_API_KEY`; informações continuam sendo registradas e podem ser reprocessadas depois de configurar uma das chaves. O modelo escolhido deve aceitar os tipos de arquivo enviados e respostas estruturadas.
+
+
+### Primeira etapa: identificação, repetições e cronologia
+
+Os novos envios buscam candidatos entre todos os assuntos do projeto e selecionam até 40 relevantes por trecho para a IA. A correspondência exige confiança e compatibilidade de local; títulos/tópicos corrigidos manualmente permanecem protegidos.
+
+Repetições textuais ou semânticas de alta confiança são guardadas como evidências adicionais, sem modificar a data do assunto ou provocar síntese. Datas de referência só são aceitas com evidência literal e ano explícito. Informações anteriores ficam preservadas separadamente. Conflitos sem cronologia suficiente e alterações concorrentes vão para revisão. Em **Conversa → Conferir organização e resultado deste envio**, o usuário compara o texto recebido com a situação atual e pode confirmar ou manter a versão atual. A confirmação verifica se o assunto mudou desde a leitura.
+
+Migração aditiva e idempotente: cria apenas `source_observations` e `item_fact_dates`. Não reclassifica ou deduplica registros antigos, não altera contas/senhas e não remove históricos. O código anterior pode ignorar essas tabelas em um rollback. Datas antigas sem referência comprovada não são preenchidas retroativamente.
+
+Validação em TiDB local descartável (Docker):
+
+```sh
+bash scripts/test-local-tidb.sh tests/ingestion.integration.mjs
+```
+
+O teste compara todos os registros anteriores à migração, executa a inicialização duas vezes, preserva hashes de senha e verifica repetições, cronologia, transações, escopo do projeto e confirmação concorrente. A seleção de candidatos é textual; correspondências e repetições semânticas são avaliadas pela LLM. Casos ambíguos ainda exigem revisão humana.

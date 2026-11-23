@@ -1,3 +1,4 @@
+import { persistSourceEntries, writeCurrentItem } from './source-ingestion.mjs';
 import { registerAnalysisRoutes } from './analysis-jobs.mjs';
 import express from 'express';
 import { registerChataskRoutes } from './chatask.mjs';
@@ -129,7 +130,7 @@ app.get('/api/state', requireUser, run(async (req, res) => {
   if (!project) return fail(res, 403, 'Projeto não autorizado');
   const [[nodes], [sources], [items], [members], [invitations], [contextEntries]] = await Promise.all([
     db().execute('SELECT id,parent_id,title,sort_order,archived,created_at FROM structure_nodes WHERE project_id=? ORDER BY sort_order,title', [projectId]),
-    db().execute('SELECT s.id,s.title,s.kind,s.body,s.file_name,s.content_type,s.analysis_status,s.analysis_error,s.created_at,u.email AS author_email FROM sources s LEFT JOIN users u ON u.id=s.author_id WHERE s.project_id=? ORDER BY s.created_at DESC LIMIT 200', [projectId]),
+    db().execute('SELECT s.id,s.title,s.kind,s.body,s.file_name,s.content_type,s.analysis_status,s.analysis_error,s.created_at,(SELECT COUNT(*) FROM source_observations o WHERE o.source_id=s.id AND o.project_id=s.project_id AND o.decision=\'review\') AS review_count,(SELECT COUNT(*) FROM source_observations o WHERE o.source_id=s.id AND o.project_id=s.project_id AND o.decision=\'repeat\') AS repeat_count,u.email AS author_email FROM sources s LEFT JOIN users u ON u.id=s.author_id WHERE s.project_id=? ORDER BY s.created_at DESC LIMIT 200', [projectId]),
     db().execute('SELECT i.*,s.title AS source_title FROM items i LEFT JOIN sources s ON s.id=i.latest_source_id WHERE i.project_id=? ORDER BY i.updated_at DESC', [projectId]),
     db().execute('SELECT u.id,u.email,m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.project_id=? ORDER BY m.role,u.email', [projectId]),
     db().execute('SELECT id,email,role,expires_at,accepted_at,created_at FROM invitations WHERE project_id=? ORDER BY created_at DESC LIMIT 100', [projectId]),
@@ -159,7 +160,7 @@ app.get('/api/state', requireUser, run(async (req, res) => {
   if (sources.length) {
     const sourceIds = sources.map((source) => source.id);
     const placeholders = sourceIds.map(() => '?').join(',');
-    const [counts] = await db().execute(`SELECT source_id,COUNT(DISTINCT item_id) AS topic_count FROM item_updates WHERE source_id IN (${placeholders}) GROUP BY source_id`, sourceIds);
+    const [counts] = await db().execute(`SELECT source_id,COUNT(DISTINCT item_id) AS topic_count FROM (SELECT source_id,item_id FROM item_updates WHERE source_id IN (${placeholders}) UNION ALL SELECT source_id,item_id FROM source_observations WHERE source_id IN (${placeholders}) AND project_id=?) AS all_records GROUP BY source_id`, [...sourceIds,...sourceIds,projectId]);
     const bySource = new Map(counts.map((row) => [row.source_id, Number(row.topic_count)]));
     for (const source of sources) source.topic_count = bySource.get(source.id) || 0;
   }
@@ -433,9 +434,10 @@ const allowedMime = new Set(['application/pdf', 'application/vnd.openxmlformats-
 async function processSource(sourceId, projectId) {
   const [sourceRows] = await db().execute('SELECT s.*,p.name AS project_name,t.node_id AS target_node_id FROM sources s JOIN projects p ON p.id=s.project_id LEFT JOIN source_targets t ON t.source_id=s.id WHERE s.id=? AND s.project_id=?', [sourceId, projectId]);
   const source = sourceRows[0];
+  if(source.analysis_status==='completed')return {extractedCount:0,status:'completed'};
   const [[allNodes], [existingItems], contextEntries] = await Promise.all([
     db().execute('SELECT id,parent_id,title FROM structure_nodes WHERE project_id=? AND archived=0', [projectId]),
-    db().execute(`SELECT id,node_id,title,location,status FROM items WHERE project_id=?${source.target_node_id ? ' AND node_id=?' : ''} ORDER BY updated_at DESC LIMIT 100`, source.target_node_id ? [projectId, source.target_node_id] : [projectId]),
+    db().execute(`SELECT id,node_id,title,summary,location,discipline,supplier,responsible,due_date,status,updated_at FROM items WHERE project_id=?${source.target_node_id ? ' AND node_id=?' : ''} ORDER BY updated_at DESC`, source.target_node_id ? [projectId, source.target_node_id] : [projectId]),
     loadProjectContext(projectId),
   ]);
   const nodeById = new Map(allNodes.map((node) => [node.id, node]));
@@ -456,45 +458,18 @@ async function processSource(sourceId, projectId) {
       extracted = [{ existingItemId: '', nodeId: source.target_node_id, title: text(source.body.split(/\r?\n/)[0], 120) || `Atualização em ${nodes.at(-1).title}`, summary: text(source.body, 5000), location: '', discipline: '', supplier: '', responsible: '', status: 'informativo', dueDate: '', attention: false, confidence: 0.5, evidence: text(source.body, 2000) }];
     }
     const connection = await db().getConnection();
+    let counts;
     try {
       await connection.beginTransaction();
-      const createdByKey = new Map();
-      const normalized = (value) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      for (const entry of extracted) {
-        const stamp = now();
-        const key = [entry.nodeId || '', normalized(entry.title), normalized(entry.location), normalized(entry.discipline)].join('|');
-        let itemId = entry.existingItemId || createdByKey.get(key);
-        let previousStatus = null;
-        if (itemId) {
-          const [oldRows] = await connection.execute('SELECT * FROM items WHERE id=? AND project_id=? FOR UPDATE', [itemId, projectId]);
-          const old = oldRows[0];
-          if (!old) itemId = '';
-          else {
-            const [locks] = await connection.execute('SELECT title_locked,node_locked FROM item_organization WHERE item_id=? AND project_id=?', [itemId, projectId]);
-            const lock = locks[0] || {};
-            previousStatus = old.status;
-            await connection.execute(`UPDATE items SET node_id=?,title=?,summary=?,location=?,discipline=?,supplier=?,responsible=?,status=?,due_date=?,attention=?,confidence=?,latest_source_id=?,updated_at=? WHERE id=?`,
-              [lock.node_locked ? old.node_id : entry.nodeId || old.node_id, lock.title_locked ? old.title : entry.title || old.title, entry.summary || old.summary, entry.location || old.location, entry.discipline || old.discipline, entry.supplier || old.supplier, entry.responsible || old.responsible, entry.status === 'informativo' ? old.status : entry.status, entry.dueDate || old.due_date, Number(entry.attention), entry.confidence, sourceId, stamp, itemId]);
-          }
-        }
-        if (!itemId) {
-          itemId = randomUUID();
-          await connection.execute(`INSERT INTO items (id,project_id,node_id,title,summary,location,discipline,supplier,responsible,status,due_date,attention,confidence,latest_source_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-            [itemId, projectId, entry.nodeId, entry.title, entry.summary, entry.location, entry.discipline, entry.supplier, entry.responsible, entry.status, entry.dueDate, Number(entry.attention), entry.confidence, sourceId, stamp, stamp]);
-        }
-        createdByKey.set(key, itemId);
-        await connection.execute('INSERT INTO item_updates (id,item_id,source_id,author_id,summary,evidence,previous_status,new_status,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
-          [randomUUID(), itemId, sourceId, source.author_id, entry.summary, entry.evidence, previousStatus, entry.status, stamp]);
-      }
-      await connection.execute('UPDATE sources SET analysis_status=?,analysis_error=NULL WHERE id=?', ['completed', sourceId]);
+      counts=await persistSourceEntries(connection,projectId,source,extracted);
       await connection.commit();
     } catch (error) { await connection.rollback(); throw error; }
     finally { connection.release(); }
-    updateTopicSummaries(projectId);
-    return { extractedCount: extracted.length, status: 'completed' };
+    if(counts.applied)updateTopicSummaries(projectId);
+    return { extractedCount: extracted.length, status: 'completed', counts };
   } catch (error) {
     const status = !process.env.OPENROUTER_API_KEY && !process.env.OPENAI_API_KEY ? 'needs_key' : 'failed';
-    await db().execute('UPDATE sources SET analysis_status=?,analysis_error=? WHERE id=?', [status, error.message.slice(0, 1000), sourceId]);
+    await db().execute("UPDATE sources SET analysis_status=?,analysis_error=? WHERE id=? AND analysis_status<>'completed'", [status, error.message.slice(0, 1000), sourceId]);
     return { extractedCount: 0, status, error: error.message };
   }
 }
@@ -505,7 +480,7 @@ let sourceQueue = Promise.resolve();
 function startSourceProcessing(sourceId, projectId) {
   if (activeSources.has(sourceId)) return activeSources.get(sourceId);
   const task = sourceQueue.then(async () => {
-    await db().execute('UPDATE sources SET analysis_status=?,analysis_error=NULL WHERE id=? AND project_id=?', ['processing', sourceId, projectId]);
+    await db().execute("UPDATE sources SET analysis_status=?,analysis_error=NULL WHERE id=? AND project_id=? AND analysis_status<>'completed'", ['processing', sourceId, projectId]);
     return processSource(sourceId, projectId);
   }).catch(async (error) => {
     console.error('Falha no processamento da fonte:', error);
@@ -660,7 +635,31 @@ app.get('/api/projects/:projectId/sources/:sourceId/review', requireUser, member
     if (!byItem.has(row.id)) byItem.set(row.id, { item: { id: row.id, node_id: row.node_id, title: row.title, summary: row.summary, location: row.location, discipline: row.discipline, supplier: row.supplier, responsible: row.responsible, status: row.status, due_date: row.due_date, attention: row.attention, confidence: row.confidence, created_at: row.created_at, updated_at: row.updated_at }, excerpts: [] });
     byItem.get(row.id).excerpts.push({ id: row.update_id, summary: row.source_summary, evidence: row.source_evidence, created_at: row.source_update_at });
   }
-  res.json({ entries: [...byItem.values()] });
+  const [observations]=await db().execute(`SELECT o.id,o.item_id,o.decision,o.reason,o.fact_date,o.created_at,o.entry_json,i.summary AS current_summary,i.updated_at AS expected_updated_at FROM source_observations o JOIN items i ON i.id=o.item_id AND i.project_id=o.project_id WHERE o.project_id=? AND o.source_id=? ORDER BY o.created_at,o.id`,[req.params.projectId,req.params.sourceId]);
+  res.json({ entries: [...byItem.values()], observations:observations.map(({entry_json,...row})=>({...row,title:JSON.parse(entry_json).title,summary:JSON.parse(entry_json).summary,evidence:JSON.parse(entry_json).evidence})) });
+}));
+
+app.post('/api/projects/:projectId/observations/:observationId/resolve', requireUser, membership, run(async(req,res)=>{
+  if(!['accept','keep'].includes(req.body.action))return fail(res,400,'Escolha confirmar a atualização ou manter a situação atual.');
+  const sql=await db().getConnection();
+  try {
+    await sql.beginTransaction();
+    await sql.execute('SELECT id FROM projects WHERE id=? FOR UPDATE',[req.params.projectId]);
+    const [[row]]=await sql.execute('SELECT * FROM source_observations WHERE id=? AND project_id=? FOR UPDATE',[req.params.observationId,req.params.projectId]);
+    if(!row){await sql.rollback();return fail(res,404,'Registro não encontrado.');}
+    if(!['review','historical'].includes(row.decision)){await sql.rollback();return fail(res,409,'Esse registro já foi resolvido. Atualize a tela.');}
+    const [[old]]=await sql.execute('SELECT * FROM items WHERE id=? AND project_id=? FOR UPDATE',[row.item_id,req.params.projectId]);
+    if(!old||old.updated_at!==req.body.expectedUpdatedAt){await sql.rollback();return fail(res,409,'O assunto mudou. Atualize a revisão antes de confirmar.');}
+    if(req.body.action==='accept'){
+      const entry=JSON.parse(row.entry_json);
+      if(entry.nodeId){const [[node]]=await sql.execute('SELECT id FROM structure_nodes WHERE id=? AND project_id=? AND archived=0',[entry.nodeId,req.params.projectId]);if(!node)entry.nodeId=old.node_id;}
+      await writeCurrentItem(sql,req.params.projectId,{id:row.source_id,author_id:req.user.id},entry,old);
+    }
+    await sql.execute('UPDATE source_observations SET decision=?,resolved_by=?,resolved_at=? WHERE id=? AND project_id=?',[req.body.action==='accept'?'confirmed':'kept',req.user.id,now(),row.id,req.params.projectId]);
+    await sql.commit();
+    if(req.body.action==='accept')updateTopicSummaries(req.params.projectId);
+    res.json({ok:true});
+  }catch(error){await sql.rollback();throw error;}finally{sql.release();}
 }));
 
 app.patch('/api/projects/:projectId/items/organize', requireUser, membership, run(async (req, res) => {

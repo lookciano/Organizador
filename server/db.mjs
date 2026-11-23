@@ -47,6 +47,16 @@ async function prepareDatabase() {
 }
 
 const schema = [
+  `CREATE TABLE IF NOT EXISTS source_observations (
+    id VARCHAR(36) PRIMARY KEY, project_id VARCHAR(36) NOT NULL, source_id VARCHAR(36) NOT NULL,
+    item_id VARCHAR(36) NOT NULL, entry_json LONGTEXT NOT NULL, decision VARCHAR(20) NOT NULL,
+    reason TEXT NOT NULL, fact_date VARCHAR(10) NOT NULL DEFAULT '', created_at VARCHAR(30) NOT NULL,
+    resolved_by VARCHAR(36), resolved_at VARCHAR(30), INDEX(project_id,source_id), INDEX(project_id,item_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS item_fact_dates (
+    item_id VARCHAR(36) PRIMARY KEY, project_id VARCHAR(36) NOT NULL, fact_date VARCHAR(10) NOT NULL,
+    item_updated_at VARCHAR(30) NOT NULL, INDEX(project_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS knowledge_analyses (
     id VARCHAR(36) PRIMARY KEY, project_id VARCHAR(36) NOT NULL, user_id VARCHAR(36) NOT NULL,
     state VARCHAR(20) NOT NULL, question TEXT NOT NULL, history_json LONGTEXT NOT NULL,

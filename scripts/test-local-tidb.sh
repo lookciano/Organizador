@@ -51,4 +51,5 @@ for (let attempt = 0; attempt < 120; attempt++) {
 }
 throw new Error('The disposable TiDB instance did not become ready');
 JS
-npm run test:integration
+if [ "$#" -eq 0 ]; then set -- tests/second-brain.integration.mjs; fi
+node --test "$@"

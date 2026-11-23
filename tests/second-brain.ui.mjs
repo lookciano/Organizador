@@ -14,7 +14,7 @@ const { createRoot } = await import('react-dom/client');
 await mkdir('node_modules/.cache', { recursive: true });
 const temporary = await mkdtemp(resolve('node_modules/.cache/brain-test-'));
 await build({ entryPoints: ['src/App.tsx'], outfile: `${temporary}/app.mjs`, bundle: true, packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', logLevel: 'silent' });
-const { SecondBrainView, TasksView, CreateProject, TopicSynthesis, ExecutiveSummaryView } = await import(pathToFileURL(`${temporary}/app.mjs`));
+const { OrganizeView, SecondBrainView, TasksView, CreateProject, TopicSynthesis, ExecutiveSummaryView } = await import(pathToFileURL(`${temporary}/app.mjs`));
 test.after(() => rm(temporary, { recursive: true, force: true }));
 const reply = data => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
@@ -182,4 +182,18 @@ test('report-only coverage explains the scope without claiming a Chatask failure
  await mount(t,async()=>reply({status:'answered',paragraphs:[],sources:[],warnings:[],coverage:{scope:'living_report',snapshot_at:'2026-11-01T12:00:00Z',counts:{sintese:20,resumo:5,contexto:2},issues:[],task_status:'not_requested',task_count:null,task_room:'',tasks_read_at:'',history_included:false,originals_included:false,chunks_read:30,chunks_total:30}}));
  await enableDeep();
  await ask('Faça uma lista baseada nas sínteses');assert.match(document.body.textContent,/todas as sínteses e resumos ativos salvos/);assert.match(document.body.textContent,/considerando a estrutura e o contexto/);assert.match(document.body.textContent,/tarefas da sala não foram necessárias/);assert.doesNotMatch(document.body.textContent,/Tarefas da sala indisponíveis|Conecte sua conta/);
+});
+
+
+test('review shows preserved incoming information and confirms it against the displayed version',async t=>{
+ let resolved=false,body;
+ const observation={id:'obs',item_id:'item',decision:'review',reason:'Data não confirmada.',fact_date:'',created_at:'2026-11-22T12:00:00Z',title:'Reator',summary:'Entrega pendente.',evidence:'Ainda não foi entregue.',current_summary:'Equipamento entregue.',expected_updated_at:'version-1'};
+ await mount(t,async(url,options)=>{
+  if(options?.method==='POST'){body=JSON.parse(options.body);resolved=true;return reply({ok:true});}
+  return reply({entries:[],observations:[{...observation,decision:resolved?'confirmed':'review'}]});
+ },OrganizeView,{nodes:[],sources:[{id:'source',title:'Ata',created_at:'2026-11-22'}],sourceId:'source',onSourceChange:()=>{},onDirtyChange:()=>{},onRefresh:async()=>{},onOpen:()=>{},setError:()=>{}});
+ assert.match(document.body.textContent,/Entrega pendente/);assert.match(document.body.textContent,/Equipamento entregue/);assert.match(document.body.textContent,/Não comprovada/);
+ await act(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Confirmar como atualização atual').click());
+ assert.deepEqual(body,{action:'accept',expectedUpdatedAt:'version-1'});assert.match(document.body.textContent,/Confirmado/);
+ assert.ok(![...document.querySelectorAll('button')].some(b=>b.textContent==='Confirmar como atualização atual'));
 });

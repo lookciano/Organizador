@@ -948,3 +948,17 @@ test('mudança entre memória consolidada e registro novo continua destacada', a
     assert.equal(result.importantChange, 'Prazo passou de 20/11 para 22/11.');
   });
 });
+
+test('extração recupera assunto antigo, mantém versão de comparação e exige prova da data',async()=>{
+ const old={id:'old-subject',node_id:'ouro-cub',title:'Reator de Ourolândia',location:'Ourolândia',summary:'Entrega confirmada.',status:'concluido',updated_at:'2026-11-20T00:00:00Z'};
+ const existingItems=[...Array.from({length:150},(_,i)=>({id:`unrelated-${i}`,title:'Fundação civil',location:'Pilões',status:'pendente'})),old];
+ const output={existing_item_id:old.id,match_confidence:0.98,node_id:'ouro-cub',node_confidence:0.95,title:old.title,summary:old.summary,location:'Ourolândia',discipline:'',supplier:'',responsible:'',status:'concluido',due_date:'',attention:false,confidence:0.98,evidence:'19/11/2026: entrega confirmada.',relation:'repeat',fact_date:'2026-11-19',date_evidence:'19/11/2026'};
+ await mockAnalysis({items:[output]},async request=>{
+  const [result]=await extractItems({source:{projectName:'Teste',title:'Ata',body:'Reator de Ourolândia — 19/11/2026: entrega confirmada.'},nodes,existingItems});
+  assert.equal(result.existingItemId,old.id);assert.equal(result.basedOnUpdatedAt,old.updated_at);assert.equal(result.factDate,'2026-11-19');assert.equal(result.relation,'repeat');
+  assert.match(request().input[1].content[0].text,/old-subject/);assert.doesNotMatch(request().input[1].content[0].text,/unrelated-0/);
+ });
+ await mockAnalysis({items:[{...output,date_evidence:'Data inventada: 19/11/2026'}]},async()=>{
+  const [result]=await extractItems({source:{projectName:'Teste',title:'Ata',body:'Reator de Ourolândia entregue.'},nodes,existingItems});assert.equal(result.factDate,'');
+ });
+});
