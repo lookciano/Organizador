@@ -68,7 +68,7 @@ test('TiDB: additive migration, preserved accounts and safe ingestion', {skip:!t
   const old=await getItem();await sql.execute('INSERT INTO item_organization (item_id,project_id,title_locked,node_locked,updated_at) VALUES (?,?,?,?,?)',[old.id,'project',1,1,stamp]);
   await sql.beginTransaction();await writeCurrentItem(sql,'project',{id:'uncertain',author_id:'owner'},{...base,title:'Outro título',summary:'Revisão confirmada.'},old);await sql.commit();assert.equal((await getItem()).title,old.title);
  });
- await t.test('review API is project-scoped, detects stale edits and resolves once',async()=>{
+ await t.test('review API is project-scoped, detects stale edits and resolves once',async t=>{
   const reserve=net.createServer();reserve.listen(0,'127.0.0.1');await once(reserve,'listening');const port=reserve.address().port;await new Promise(resolve=>reserve.close(resolve));
   const origin=`http://127.0.0.1:${port}`;
   const server=spawn(process.execPath,['server/index.mjs'],{env:{PATH:process.env.PATH,NODE_EXTRA_CA_CERTS:process.env.NODE_EXTRA_CA_CERTS,DATABASE_URL:target,BOOTSTRAP_EMAIL:'existing@example.invalid',BOOTSTRAP_PASSWORD:'synthetic-unchanged-password',PORT:String(port),HOST:'127.0.0.1',APP_ORIGIN:origin},stdio:'ignore'});
@@ -94,6 +94,34 @@ test('TiDB: additive migration, preserved accounts and safe ingestion', {skip:!t
   const conversation=await call(topicPath);assert.equal(conversation.status,200);assert.equal(conversation.body.messages[0].can_undo,true);assert.equal(conversation.body.messages[0].changes[0].after,'Texto corrigido pela conversa.');assert.equal(conversation.body.messages[0].changes_json,undefined);
   const undoPath='/api/projects/project/topic-messages/topic-api/undo';assert.equal((await call(undoPath,{},false)).status,401);assert.equal((await call(undoPath,{})).status,200);assert.equal((await call(undoPath,{})).status,409);
   assert.equal((await call(topicPath)).body.messages[0].state,'undone');
+  await t.test('structure API edits whole branches, preserves content, and enforces owner/version/project boundaries',async()=>{
+    const endpoint='/api/projects/project/structure';
+    const original=await call(endpoint);assert.equal(original.status,200);
+    assert.equal((await call(endpoint+'/edit',{action:'remove',nodeId:'node',revision:original.body.revision},false)).status,401);
+    const [[itemBefore]]=await sql.execute('SELECT * FROM items WHERE id=?',[current.id]);
+    const [historyBefore]=await sql.execute('SELECT * FROM item_updates WHERE item_id=? ORDER BY id',[current.id]);
+    let view=original.body;
+    const edit=async(payload)=>{const response=await call(endpoint+'/edit',{...payload,revision:view.revision});if(response.status===200)view=response.body;return response;};
+    assert.equal((await edit({action:'create',title:'Destino'})).status,200);const destination=view.nodeId;
+    assert.equal((await edit({action:'create',title:'Subitem',parentId:'node'})).status,200);const child=view.nodeId;
+    assert.equal((await edit({action:'move',nodeId:'node',parentId:child})).status,400);
+    assert.equal((await edit({action:'move',nodeId:'node',parentId:destination})).status,200);
+    assert.equal(view.nodes.find(n=>n.id===child).parent_id,'node');
+    assert.equal((await edit({action:'rename',nodeId:'node',title:'Equipamentos revisados'})).status,200);
+    assert.equal((await call(endpoint+'/edit',{action:'rename',nodeId:'node',title:'Stale',revision:original.body.revision})).status,409);
+    assert.equal((await call('/api/projects/legacy/structure/edit',{action:'remove',nodeId:'node',revision:(await call('/api/projects/legacy/structure')).body.revision})).status,404);
+    assert.equal((await edit({action:'remove',nodeId:'node'})).status,200);
+    assert.equal(view.nodes.find(n=>n.id===child).archived,1);
+    assert.equal((await edit({action:'restore',nodeId:'node'})).status,200);
+    assert.equal(view.nodes.find(n=>n.id===child).archived,0);
+    const [[itemAfter]]=await sql.execute('SELECT * FROM items WHERE id=?',[current.id]);assert.deepEqual(itemAfter,itemBefore);
+    const [historyAfter]=await sql.execute('SELECT * FROM item_updates WHERE item_id=? ORDER BY id',[current.id]);assert.deepEqual(historyAfter,historyBefore);
+    await sql.execute("UPDATE memberships SET role='member' WHERE project_id='project' AND user_id='owner'");
+    try{assert.equal((await edit({action:'remove',nodeId:'node'})).status,403);assert.equal((await call(endpoint)).status,200);}finally{await sql.execute("UPDATE memberships SET role='owner' WHERE project_id='project' AND user_id='owner'");}
+    // Put the original fixture back for the remaining ingestion tests.
+    await edit({action:'move',nodeId:'node',parentId:null});await edit({action:'rename',nodeId:'node',title:'Equipamentos'});
+  });
+
 
  });
  await t.test('simultaneous uploads create only one subject',async()=>{

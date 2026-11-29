@@ -14,7 +14,7 @@ const { createRoot } = await import('react-dom/client');
 await mkdir('node_modules/.cache', { recursive: true });
 const temporary = await mkdtemp(resolve('node_modules/.cache/brain-test-'));
 await build({ entryPoints: ['src/App.tsx'], outfile: `${temporary}/app.mjs`, bundle: true, packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', logLevel: 'silent' });
-const { TopicQuickUpdate, OrganizeView, SecondBrainView, TasksView, CreateProject, TopicSynthesis, ExecutiveSummaryView } = await import(pathToFileURL(`${temporary}/app.mjs`));
+const { StructureEditor, TopicQuickUpdate, OrganizeView, SecondBrainView, TasksView, CreateProject, TopicSynthesis, ExecutiveSummaryView } = await import(pathToFileURL(`${temporary}/app.mjs`));
 test.after(() => rm(temporary, { recursive: true, force: true }));
 const reply = data => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
@@ -214,4 +214,32 @@ test('topic field infers intent automatically, shows the result and offers undo'
  assert.match(document.body.textContent,/Aplicado/);assert.match(document.body.textContent,/Entregue. Falta comissionar/);
  await act(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Desfazer alteração').click());
  assert.match(document.body.textContent,/memória anterior foi restaurada/);assert.ok(refreshes>0);
+});
+
+const structureFixture=[{id:'root',parent_id:null,title:'Equipamentos',sort_order:0,archived:0},{id:'child',parent_id:'root',title:'Reator',sort_order:0,archived:0},{id:'other',parent_id:null,title:'Comissionamento',sort_order:1,archived:0}];
+const clickText=async(text,scope=document)=>{const b=[...scope.querySelectorAll('button')].find(b=>b.textContent===text);assert.ok(b,text);await act(()=>b.click());};
+test('structure supports inline creation and editing, keyboard movement and recoverable removal',async t=>{
+ const writes=[];let refreshes=0;
+ await mount(t,async(url,options)=>{if(options?.method==='POST')writes.push(JSON.parse(options.body));return reply({nodes:structureFixture,revision:'v1'});},StructureEditor,{nodes:structureFixture,owner:true,onRefresh:async()=>{refreshes++;}});
+ await clickText('＋ Novo item');await input(document.querySelector('[aria-label="Nome do item"]'),'Proteção');await submit();assert.equal(writes[0].action,'create');assert.equal(writes[0].title,'Proteção');assert.equal(writes[0].revision,'v1');
+ await clickText('Editar',document.querySelector('[data-node-id="child"]'));await input(document.querySelector('[aria-label="Nome do item"]'),'Reator atualizado');await submit();assert.equal(writes[1].action,'rename');assert.equal(writes[1].nodeId,'child');
+ await clickText('Mover',document.querySelector('[data-node-id="root"]'));assert.equal([...document.querySelector('[aria-label="Item superior"]').options].some(o=>o.value==='child'),false);
+ await act(()=>{const select=document.querySelector('[aria-label="Item superior"]');select.value='other';select.dispatchEvent(new dom.window.Event('change',{bubbles:true}));});await submit();assert.equal(writes[2].parentId,'other');
+ await clickText('Excluir',document.querySelector('[data-node-id="root"]'));assert.match(document.body.textContent,/histórico permanecerão salvos/);await clickText('Cancelar');assert.equal(writes.length,3);
+ await clickText('Excluir',document.querySelector('[data-node-id="root"]'));await submit();assert.equal(writes[3].action,'remove');assert.equal(refreshes,4);
+});
+test('structure drag and drop nests a branch and rejects a descendant as destination',async t=>{
+ const writes=[];
+ await mount(t,async(url,options)=>{if(options?.method==='POST')writes.push(JSON.parse(options.body));return reply({nodes:structureFixture,revision:'v1'});},StructureEditor,{nodes:structureFixture,owner:true,onRefresh:async()=>{}});
+ const dispatch=async(element,name,y=50)=>{const e=new dom.window.Event(name,{bubbles:true,cancelable:true});Object.defineProperty(e,'dataTransfer',{value:{setData(){},effectAllowed:'',dropEffect:''}});Object.defineProperty(e,'clientY',{value:y});await act(()=>element.dispatchEvent(e));};
+ const dest=document.querySelector('[data-node-id="other"]');dest.getBoundingClientRect=()=>({top:0,height:100});
+ await dispatch(document.querySelector('[aria-label="Arrastar Equipamentos"]'),'dragstart');await dispatch(document.querySelector('[data-node-id="child"]'),'drop');assert.equal(writes.length,0);
+ await dispatch(dest,'dragover');assert.ok(dest.classList.contains('drop-inside'));await dispatch(dest,'drop');assert.equal(writes[0].nodeId,'root');assert.equal(writes[0].parentId,'other');assert.equal(writes[0].beforeId,null);
+});
+test('structure is read-only for members and reloads on concurrent edits without losing input',async t=>{
+ let reads=0;
+ const root=await mount(t,async(url,options)=>{if(options?.method==='POST')return new Response(JSON.stringify({error:'A estrutura foi alterada por outra pessoa.'}),{status:409});reads++;return reply({nodes:structureFixture,revision:'v'+reads});},StructureEditor,{nodes:structureFixture,owner:false,onRefresh:async()=>{}});
+ assert.equal(document.querySelector('[draggable="true"]'),null);assert.ok(![...document.querySelectorAll('button')].some(b=>b.textContent==='Excluir'));
+ await act(()=>root.render(createElement(StructureEditor,{nodes:structureFixture,projectId:'a',owner:true,onRefresh:async()=>{}})));
+ await clickText('＋ Novo item');await input(document.querySelector('[aria-label="Nome do item"]'),'Proteção');await submit();assert.match(document.querySelector('[role="alert"]').textContent,/outra pessoa/);assert.equal(document.querySelector('[aria-label="Nome do item"]').value,'Proteção');assert.ok(reads>=2);
 });

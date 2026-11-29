@@ -1,3 +1,4 @@
+import { editStructure, readStructure } from './structure-editor.mjs';
 import { processTopicConversation, undoTopicMessage } from './topic-conversation.mjs';
 import { persistSourceEntries, writeCurrentItem } from './source-ingestion.mjs';
 import { registerAnalysisRoutes } from './analysis-jobs.mjs';
@@ -361,20 +362,16 @@ app.post('/api/invitations/:token/accept', run(async (req, res) => {
   } finally { connection.release(); }
 }));
 
-app.post('/api/projects/:projectId/nodes', requireUser, membership, ownerOnly, run(async (req, res) => {
-  const title = text(req.body.title, 255);
-  if (!title) return fail(res, 400, 'Informe o título');
-  const parentId = req.body.parentId || null;
-  if (parentId) {
-    const [parents] = await db().execute('SELECT id FROM structure_nodes WHERE id=? AND project_id=? AND archived=0', [parentId, req.params.projectId]);
-    if (!parents.length) return fail(res, 400, 'Categoria superior inválida');
-  }
-  const [order] = await db().execute('SELECT COALESCE(MAX(sort_order),-1)+1 AS next_order FROM structure_nodes WHERE project_id=? AND parent_id <=> ?', [req.params.projectId, parentId]);
-  const id = randomUUID();
-  await db().execute('INSERT INTO structure_nodes (id,project_id,parent_id,title,sort_order,archived,created_at) VALUES (?,?,?,?,?,?,?)',
-    [id, req.params.projectId, parentId, title, order[0].next_order, 0, now()]);
-  updateTopicSummaries(req.params.projectId);
-  res.status(201).json({ id });
+app.get('/api/projects/:projectId/structure', requireUser, membership, run(async(req,res)=>{
+  const nodes=await readStructure(db(),req.params.projectId);res.json({nodes,revision:structureRevision(nodes)});
+}));
+app.post('/api/projects/:projectId/structure/edit', requireUser, membership, ownerOnly, run(async(req,res)=>{
+  const result=await editStructure(db(),req.params.projectId,req.body);
+  updateTopicSummaries(req.params.projectId);res.json(result);
+}));
+app.post('/api/projects/:projectId/nodes', requireUser, membership, ownerOnly, run(async(req,res)=>{
+  const result=await editStructure(db(),req.params.projectId,{action:'create',title:req.body.title,parentId:req.body.parentId},{requireRevision:false});
+  updateTopicSummaries(req.params.projectId);res.status(201).json({id:result.nodeId});
 }));
 
 const structureRows = async (projectId, connection = db(), lock = false) => {
@@ -399,6 +396,7 @@ app.post('/api/projects/:projectId/structure/import', requireUser, membership, o
   let changed = 0;
   try {
     await connection.beginTransaction();
+    await connection.execute('SELECT id FROM projects WHERE id=? FOR UPDATE',[req.params.projectId]);
     const existing = await structureRows(req.params.projectId, connection, true);
     if (req.body.revision !== structureRevision(existing)) { await connection.rollback(); return fail(res, 409, 'A estrutura mudou. Exporte novamente e revise as alterações antes de importar.'); }
     const plan = planStructureImport(req.body.csv, existing);
@@ -419,15 +417,10 @@ app.post('/api/projects/:projectId/structure/import', requireUser, membership, o
   res.json({ changed });
 }));
 
-app.patch('/api/projects/:projectId/nodes/:nodeId', requireUser, membership, ownerOnly, run(async (req, res) => {
-  const [rows] = await db().execute('SELECT * FROM structure_nodes WHERE id=? AND project_id=?', [req.params.nodeId, req.params.projectId]);
-  if (!rows.length) return fail(res, 404, 'Categoria não encontrada');
-  const title = req.body.title === undefined ? rows[0].title : text(req.body.title, 255);
-  if (!title) return fail(res, 400, 'Informe o título');
-  const archived = req.body.archived === undefined ? rows[0].archived : Number(Boolean(req.body.archived));
-  await db().execute('UPDATE structure_nodes SET title=?,archived=? WHERE id=?', [title, archived, req.params.nodeId]);
-  updateTopicSummaries(req.params.projectId);
-  res.json({ ok: true });
+app.patch('/api/projects/:projectId/nodes/:nodeId', requireUser, membership, ownerOnly, run(async(req,res)=>{
+  const action=req.body.archived===undefined?'rename':req.body.archived?'remove':'restore';
+  await editStructure(db(),req.params.projectId,{action,nodeId:req.params.nodeId,title:req.body.title},{requireRevision:false});
+  updateTopicSummaries(req.params.projectId);res.json({ok:true});
 }));
 
 const allowedMime = new Set(['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'text/plain', 'text/markdown', 'image/png', 'image/jpeg', 'image/webp']);
@@ -792,6 +785,7 @@ app.use((error, _req, res, _next) => {
   console.error(error);
   if (error.type === 'entity.too.large') return fail(res, 413, 'Arquivo ou mensagem muito grande');
   if (error.status === 409) return fail(res, 409, error.message);
+  if (error.structureValidation && [400,404].includes(error.status)) return fail(res,error.status,error.message);
   return fail(res, 500, 'Não foi possível concluir a operação');
 });
 
