@@ -1,3 +1,4 @@
+import { applyMemoryBoundaries, inheritedPresentation, presentationChangedSince } from './topic-conversation-policy.mjs';
 import { createHash } from 'node:crypto';
 import { db } from './db.mjs';
 import { structurePaths, summarizeTopicHistory, incrementalCutoff } from './ai.mjs';
@@ -38,10 +39,11 @@ function contextQuery(path, items) {
   return [path, ...items.flatMap((item) => [item.title, item.summary, item.location, item.discipline, item.supplier, item.responsible])].filter(Boolean).join(' ');
 }
 
-function fingerprint(topicPath, items, isMainSection = false, paths = new Map(), projectContext = '') {
+function fingerprint(topicPath, items, isMainSection = false, paths = new Map(), projectContext = '', presentation = '') {
   const records = items.map((item) => [item.id, item.node_id, ...(isMainSection ? [paths.get(item.node_id) || ''] : []), item.title, item.summary, item.status, item.responsible, item.supplier, item.due_date, item.attention, item.updated_at, item.update_count || 0]);
   records.sort((a, b) => a[0].localeCompare(b[0]));
   const input = [isMainSection ? MAIN_SECTION_SUMMARY_VERSION : SUMMARY_VERSION, topicPath, records];
+  if (presentation) input.push(['presentation',presentation]);
   if (projectContext) input.push(createHash('sha256').update(projectContext).digest('hex'));
   return createHash('sha256').update(JSON.stringify(input)).digest('hex');
 }
@@ -105,10 +107,17 @@ async function generate(nodeId, projectId, revision) {
       } catch { /* A síntese legada pode não ter estado estruturado. */ }
       if (!priorState) priorState = parseLegacySummary(rows[0].summary, items, !node.parent_id, rows[0].generated_at);
     }
+    const [[boundaries],[preferences]]=await Promise.all([
+      db().execute('SELECT item_id,cutoff_at,canonical_text FROM item_memory_boundaries WHERE project_id=?',[projectId]),
+      db().execute('SELECT node_id,style,updated_at FROM topic_presentation WHERE project_id=?',[projectId]),
+    ]);
+    const bounded=applyMemoryBoundaries(items,updates,priorState,priorSummaries,boundaries,rows[0].generated_at||'');
+    const presentation=inheritedPresentation(nodeId,nodes,new Map(preferences.map(p=>[p.node_id,p.style])));
+    const reorganize=presentationChangedSince(nodeId,nodes,new Map(preferences.map(p=>[p.node_id,p])),rows[0].generated_at||'');
     const incrementalSince = priorState ? incrementalCutoff([rows[0]], updates) || rows[0].generated_at : '';
     const model = process.env.OPENROUTER_API_KEY ? process.env.OPENROUTER_MODEL || 'deepseek/deepseek-v4.1-flash-1017' : process.env.OPENAI_MODEL || 'gpt-4.1-mini';
     console.info('Iniciando síntese:', nodeId, { modelo: model, assuntos: items.length, registros: updates.length, memoriaEstruturada: Boolean(priorState), retomandoDe: resumeProgress?.completed_count || 0, recorteIncremental: incrementalSince || 'completo', subestacoes: stationRegistry.length });
-    const result = await summarizeTopicHistory({ projectName: projects[0].name, topicPath: path, items, updates, priorSummaries, priorState, isMainSection: !node.parent_id, projectContext, resumeProgress, incrementalSince, stationRegistry,
+    const result = await summarizeTopicHistory({ projectName: projects[0].name, topicPath: path, items, updates, priorSummaries, priorState, isMainSection: !node.parent_id, projectContext, resumeProgress, incrementalSince, stationRegistry, ...bounded, presentation, reorganize,
       onProgress: async ({ completed, total, result: partial }) => {
         await db().execute(`INSERT INTO topic_summary_progress (node_id,project_id,revision,completed_count,result_json,updated_at)
           SELECT node_id,project_id,revision,?,?,? FROM topic_summaries
@@ -169,12 +178,14 @@ export async function prepareTopicSummaries(projectId, nodes, items) {
   const activeNodes = nodes.filter((node) => !node.archived);
   const paths = new Map(structurePaths(activeNodes).map((node) => [node.id, node.path]));
   const groups = relatedItems(activeNodes, items);
-  const [[rows], contextEntries] = await Promise.all([
+  const [[rows], contextEntries, [preferences]] = await Promise.all([
     db().execute(`SELECT s.node_id,s.revision,s.summary,s.important_change,s.analysis_status,s.analysis_error,s.generated_at,
       IF(p.revision=s.revision,p.completed_count,0) AS progress_completed FROM topic_summaries s
       LEFT JOIN topic_summary_progress p ON p.node_id=s.node_id WHERE s.project_id=?`, [projectId]),
     loadProjectContext(projectId),
+    db().execute('SELECT node_id,style FROM topic_presentation WHERE project_id=?',[projectId]),
   ]);
+  const presentations=new Map(preferences.map(p=>[p.node_id,p.style]));
   const existing = new Map(rows.map((row) => [row.node_id, row]));
   const result = [];
   const writes = [];
@@ -192,7 +203,7 @@ export async function prepareTopicSummaries(projectId, nodes, items) {
     }
     const topicPath = paths.get(node.id) || node.title;
     const projectContext = selectProjectContext(contextEntries, contextQuery(topicPath, records));
-    const revision = fingerprint(topicPath, records, !node.parent_id, paths, projectContext);
+    const revision = fingerprint(topicPath, records, !node.parent_id, paths, projectContext, inheritedPresentation(node.id,nodes,presentations));
     const old = existing.get(node.id);
     const retryWithKey = old?.analysis_status === 'needs_key' && hasModelKey();
     const retryAfterColumnExpansion = old?.analysis_status === 'failed' && /Data too long for column 'summary'/i.test(old.analysis_error || '');

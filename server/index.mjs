@@ -1,3 +1,4 @@
+import { processTopicConversation, undoTopicMessage } from './topic-conversation.mjs';
 import { persistSourceEntries, writeCurrentItem } from './source-ingestion.mjs';
 import { registerAnalysisRoutes } from './analysis-jobs.mjs';
 import express from 'express';
@@ -435,9 +436,13 @@ async function processSource(sourceId, projectId) {
   const [sourceRows] = await db().execute('SELECT s.*,p.name AS project_name,t.node_id AS target_node_id FROM sources s JOIN projects p ON p.id=s.project_id LEFT JOIN source_targets t ON t.source_id=s.id WHERE s.id=? AND s.project_id=?', [sourceId, projectId]);
   const source = sourceRows[0];
   if(source.analysis_status==='completed')return {extractedCount:0,status:'completed'};
+  if(source.kind==='topic_note'){
+    const [[conversation]]=await db().execute('SELECT source_id FROM topic_messages WHERE source_id=? AND project_id=?',[sourceId,projectId]);
+    if(conversation){await db().execute("UPDATE topic_messages SET state='pending',message='' WHERE source_id=? AND project_id=? AND state='failed'",[sourceId,projectId]);const result=await processTopicConversation(source);if(result.applied)updateTopicSummaries(projectId);return {...result,extractedCount:0};}
+  }
   const [[allNodes], [existingItems], contextEntries] = await Promise.all([
     db().execute('SELECT id,parent_id,title FROM structure_nodes WHERE project_id=? AND archived=0', [projectId]),
-    db().execute(`SELECT id,node_id,title,summary,location,discipline,supplier,responsible,due_date,status,updated_at FROM items WHERE project_id=?${source.target_node_id ? ' AND node_id=?' : ''} ORDER BY updated_at DESC`, source.target_node_id ? [projectId, source.target_node_id] : [projectId]),
+    db().execute(`SELECT id,node_id,title,summary,location,discipline,supplier,responsible,due_date,status,updated_at,EXISTS(SELECT 1 FROM item_memory_boundaries b WHERE b.item_id=items.id AND b.project_id=items.project_id) AS corrected FROM items WHERE project_id=?${source.target_node_id ? ' AND node_id=?' : ''} ORDER BY updated_at DESC`, source.target_node_id ? [projectId, source.target_node_id] : [projectId]),
     loadProjectContext(projectId),
   ]);
   const nodeById = new Map(allNodes.map((node) => [node.id, node]));
@@ -534,11 +539,21 @@ app.post('/api/projects/:projectId/nodes/:nodeId/updates', requireUser, membersh
       [sourceId, req.params.projectId, req.user.id, `Atualização: ${nodes[0].title}`.slice(0, 255), 'topic_note', body, 'pending', now()]);
     await connection.execute('INSERT INTO source_targets (source_id,project_id,node_id) VALUES (?,?,?)',
       [sourceId, req.params.projectId, req.params.nodeId]);
+    await connection.execute('INSERT INTO topic_messages (source_id,project_id,node_id,state,message,question,changes_json,created_at) VALUES (?,?,?,?,?,?,?,?)',[sourceId,req.params.projectId,req.params.nodeId,'pending','','','{}',now()]);
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; }
   finally { connection.release(); }
   void startSourceProcessing(sourceId, req.params.projectId);
   res.status(202).json({ id: sourceId, status: 'processing' });
+}));
+
+app.get('/api/projects/:projectId/nodes/:nodeId/conversation', requireUser, membership, run(async(req,res)=>{
+  const [rows]=await db().execute('SELECT m.*,s.body,s.author_id,u.email AS author FROM topic_messages m JOIN sources s ON s.id=m.source_id LEFT JOIN users u ON u.id=s.author_id WHERE m.project_id=? AND m.node_id=? ORDER BY m.created_at DESC,m.source_id DESC LIMIT 5',[req.params.projectId,req.params.nodeId]);
+  res.json({messages:rows.reverse().map(({changes_json,...row})=>{const changes=JSON.parse(changes_json);return {...row,can_undo:row.state==='applied'&&Array.isArray(changes.items)&&changes.items.every(c=>c.before),changes:(changes.items||[]).map(c=>({title:c.title,before:c.before?.consolidated_text||c.before?.summary||'',after:c.after.summary}))};})});
+}));
+app.post('/api/projects/:projectId/topic-messages/:sourceId/undo', requireUser, membership, run(async(req,res)=>{
+  const sql=await db().getConnection();try{await sql.beginTransaction();await undoTopicMessage(sql,req.params.projectId,req.params.sourceId,req.user.id);await sql.commit();}catch(error){await sql.rollback();throw error;}finally{sql.release();}
+  updateTopicSummaries(req.params.projectId);res.json({ok:true});
 }));
 
 app.post('/api/projects/:projectId/sources/:sourceId/reprocess', requireUser, membership, run(async (req, res) => {

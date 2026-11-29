@@ -1,3 +1,4 @@
+import {loadTopicConversation,applyTopicPlan,undoTopicMessage} from '../server/topic-conversation.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';
@@ -32,7 +33,7 @@ test('TiDB: additive migration, preserved accounts and safe ingestion', {skip:!t
  const {initializeDatabase,db}=await import('../server/db.mjs');t.after(()=>db().end());
  await t.test('migration is repeatable and preserves every existing row including password hashes',async()=>{
   await initializeDatabase();await initializeDatabase();assert.deepEqual(await snapshot(),before);
-  const [after]=await sql.query('SHOW TABLES');assert.deepEqual(after.map(r=>Object.values(r)[0]).filter(n=>!names.includes(n)).sort(),['item_fact_dates','source_observations']);
+  const [after]=await sql.query('SHOW TABLES');assert.deepEqual(after.map(r=>Object.values(r)[0]).filter(n=>!names.includes(n)).sort(),['item_fact_dates','item_memory_boundaries','source_observations','topic_messages','topic_presentation']);
  });
  const base={existingItemId:'',nodeId:'node',title:'Reator de Ourolândia',summary:'Entrega confirmada.',location:'Ourolândia',discipline:'Elétrica',supplier:'ABC',responsible:'Maria',status:'concluido',dueDate:'',attention:false,confidence:0.98,evidence:'Em 19/11/2026 o reator foi entregue.',relation:'new',factDate:'2026-11-19'};
  const source=async id=>{await sql.execute('INSERT INTO sources (id,project_id,author_id,title,kind,body,analysis_status,created_at) VALUES (?,?,?,?,?,?,?,?)',[id,'project','owner',id,'text','Fonte sintética','pending',stamp]);return {id,author_id:'owner'};};
@@ -85,12 +86,52 @@ test('TiDB: additive migration, preserved accounts and safe ingestion', {skip:!t
   assert.equal((await call(resolve,{action:'accept',expectedUpdatedAt:observation.expected_updated_at})).status,200);
   assert.equal((await call(resolve,{action:'accept',expectedUpdatedAt:observation.expected_updated_at})).status,409);
   const result=await call(path);assert.equal(result.body.observations[0].decision,'confirmed');
+  const topicSource=await source('topic-api');topicSource.project_id='project';topicSource.target_node_id='node';topicSource.body='Corrija a situação atual.';
+  await sql.execute('INSERT INTO topic_messages (source_id,project_id,node_id,state,message,question,changes_json,created_at) VALUES (?,?,?,?,?,?,?,?)',[topicSource.id,'project','node','pending','','','{}',new Date().toISOString()]);
+  const topicSnapshot=await loadTopicConversation('project','node',sql);const topicItem=topicSnapshot.items[0];
+  await sql.beginTransaction();await applyTopicPlan(sql,topicSource,topicSnapshot,{intent:'correct',confidence:1,message:'Texto atualizado.',question:'',style:'unchanged',patches:[{item_id:topicItem.id,node_id:topicItem.node_id,title:topicItem.title,summary:'Texto corrigido pela conversa.',location:topicItem.location,discipline:topicItem.discipline,supplier:topicItem.supplier,responsible:topicItem.responsible,status:topicItem.status,due_date:topicItem.due_date,attention:Boolean(topicItem.attention)}]});await sql.commit();
+  const topicPath='/api/projects/project/nodes/node/conversation';assert.equal((await call(topicPath,null,false)).status,401);
+  const conversation=await call(topicPath);assert.equal(conversation.status,200);assert.equal(conversation.body.messages[0].can_undo,true);assert.equal(conversation.body.messages[0].changes[0].after,'Texto corrigido pela conversa.');assert.equal(conversation.body.messages[0].changes_json,undefined);
+  const undoPath='/api/projects/project/topic-messages/topic-api/undo';assert.equal((await call(undoPath,{},false)).status,401);assert.equal((await call(undoPath,{})).status,200);assert.equal((await call(undoPath,{})).status,409);
+  assert.equal((await call(topicPath)).body.messages[0].state,'undone');
+
  });
  await t.test('simultaneous uploads create only one subject',async()=>{
   const sources=[await source('concurrent-a'),await source('concurrent-b')];
   const results=await Promise.all(sources.map(async src=>{const connection=await db().getConnection();try{await connection.beginTransaction();const result=await persistSourceEntries(connection,'project',src,[{...base,title:'Disjuntor único'}]);await connection.commit();return result;}catch(e){await connection.rollback();throw e;}finally{connection.release();}}));
   assert.equal(results.reduce((n,r)=>n+r.applied,0),1);assert.equal(results.reduce((n,r)=>n+r.repeat,0),1);
   const [[count]]=await sql.execute('SELECT COUNT(*) AS n FROM items WHERE title=?',['Disjuntor único']);assert.equal(count.n,1);
+ });
+ await t.test('topic corrections replace active memory, preserve history, and undo safely',async()=>{
+  const [[old]]=await sql.execute('SELECT * FROM items WHERE id=?',[current.id]);
+  const messageSource=async(id,body)=>{await source(id);await sql.execute('INSERT INTO topic_messages (source_id,project_id,node_id,state,message,question,changes_json,created_at) VALUES (?,?,?,?,?,?,?,?)',[id,'project','node','pending','','','{}',new Date().toISOString()]);return {id,project_id:'project',target_node_id:'node',author_id:'owner',body};};
+  const src=await messageSource('correction','Corrija: entregue, falta somente comissionar. Responsável ainda não definido.');
+  const snapshot=await loadTopicConversation('project','node',sql);snapshot.presentation=null;
+  const patch={item_id:old.id,node_id:'node',title:old.title,summary:'Entregue; falta apenas comissionar. Responsável não definido.',location:old.location,discipline:old.discipline,supplier:old.supplier,responsible:'',status:'em_andamento',due_date:'',attention:false};
+  const plan={intent:'correct',confidence:0.99,message:'Situação corrigida.',question:'',style:'unchanged',patches:[patch]};
+  const [[historyBefore]]=await sql.execute('SELECT COUNT(*) AS n FROM item_updates WHERE item_id=?',[old.id]);
+  await sql.beginTransaction();assert.equal(await applyTopicPlan(sql,src,snapshot,plan),true);await sql.commit();
+  const [[after]]=await sql.execute('SELECT * FROM items WHERE id=?',[old.id]);assert.equal(after.responsible,'');assert.equal(after.summary,patch.summary);assert.equal(after.attention,0);assert.equal(after.title,old.title);
+  const [[boundary]]=await sql.execute('SELECT * FROM item_memory_boundaries WHERE item_id=?',[old.id]);assert.equal(boundary.canonical_text,patch.summary);
+  const [[historyAfter]]=await sql.execute('SELECT COUNT(*) AS n FROM item_updates WHERE item_id=?',[old.id]);assert.equal(historyAfter.n,historyBefore.n+1);
+  await sql.beginTransaction();assert.equal(await applyTopicPlan(sql,src,snapshot,plan),false);await sql.commit();
+  await sql.beginTransaction();await undoTopicMessage(sql,'project',src.id,'owner');await sql.commit();
+  const [[restored]]=await sql.execute('SELECT * FROM items WHERE id=?',[old.id]);assert.equal(restored.summary,old.summary);assert.equal(restored.responsible,old.responsible);
+  const [[audit]]=await sql.execute('SELECT state,undone_by FROM topic_messages WHERE source_id=?',[src.id]);assert.equal(audit.state,'undone');assert.equal(audit.undone_by,'owner');
+  const organization=await messageSource('organization','Deixe a síntese mais objetiva.');const organizedSnapshot=await loadTopicConversation('project','node',sql);organizedSnapshot.presentation=null;
+  await sql.beginTransaction();await applyTopicPlan(sql,organization,organizedSnapshot,{intent:'organize',confidence:0.99,message:'Apresentação concisa.',question:'',style:'concise',patches:[]});await sql.commit();
+  const [[preference]]=await sql.execute('SELECT style FROM topic_presentation WHERE node_id=?',['node']);assert.equal(preference.style,'concise');
+  await sql.beginTransaction();await undoTopicMessage(sql,'project',organization.id,'owner');await sql.commit();
+  const [prefs]=await sql.execute('SELECT * FROM topic_presentation WHERE node_id=?',['node']);assert.equal(prefs[0].style,'inherit');
+  const ambiguous=await messageSource('ambiguous','Isso está errado.');await sql.beginTransaction();await applyTopicPlan(sql,ambiguous,organizedSnapshot,{...plan,confidence:0.4,question:'Qual informação deve ser corrigida?'});await sql.commit();
+  const [[question]]=await sql.execute('SELECT state FROM topic_messages WHERE source_id=?',['ambiguous']);assert.equal(question.state,'clarify');
+  const stale=await messageSource('stale-correction','Corrija novamente.');await sql.beginTransaction();await assert.rejects(applyTopicPlan(sql,stale,snapshot,plan),{status:409});await sql.rollback();await sql.execute("UPDATE topic_messages SET state='failed' WHERE source_id=?",[stale.id]);await sql.execute("UPDATE sources SET analysis_status='failed' WHERE id=?",[stale.id]);
+  const addition=await messageSource('topic-addition','Novo assunto: inspeção do transformador agendada.');
+  const freshSnapshot=await loadTopicConversation('project','node',sql);
+  await sql.beginTransaction();await applyTopicPlan(sql,addition,freshSnapshot,{...plan,intent:'add',patches:[{...patch,item_id:'',title:'Inspeção do transformador',summary:'Inspeção agendada.'}]});await sql.commit();
+  const [[created]]=await sql.execute('SELECT id,summary FROM items WHERE latest_source_id=?',[addition.id]);assert.ok(created.id);assert.equal(created.summary,'Inspeção agendada.');
+  await sql.beginTransaction();await assert.rejects(undoTopicMessage(sql,'project',addition.id,'owner'),{status:409});await sql.rollback();
+  const [[retained]]=await sql.execute('SELECT COUNT(*) AS n FROM items WHERE id=?',[created.id]);assert.equal(retained.n,1);
  });
  const [[user]]=await sql.execute('SELECT password_hash FROM users WHERE id=?',['owner']);assert.equal(user.password_hash,'preserve-this-hash');
 });

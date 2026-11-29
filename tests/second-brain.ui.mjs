@@ -14,7 +14,7 @@ const { createRoot } = await import('react-dom/client');
 await mkdir('node_modules/.cache', { recursive: true });
 const temporary = await mkdtemp(resolve('node_modules/.cache/brain-test-'));
 await build({ entryPoints: ['src/App.tsx'], outfile: `${temporary}/app.mjs`, bundle: true, packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', logLevel: 'silent' });
-const { OrganizeView, SecondBrainView, TasksView, CreateProject, TopicSynthesis, ExecutiveSummaryView } = await import(pathToFileURL(`${temporary}/app.mjs`));
+const { TopicQuickUpdate, OrganizeView, SecondBrainView, TasksView, CreateProject, TopicSynthesis, ExecutiveSummaryView } = await import(pathToFileURL(`${temporary}/app.mjs`));
 test.after(() => rm(temporary, { recursive: true, force: true }));
 const reply = data => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
@@ -196,4 +196,22 @@ test('review shows preserved incoming information and confirms it against the di
  await act(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Confirmar como atualização atual').click());
  assert.deepEqual(body,{action:'accept',expectedUpdatedAt:'version-1'});assert.match(document.body.textContent,/Confirmado/);
  assert.ok(![...document.querySelectorAll('button')].some(b=>b.textContent==='Confirmar como atualização atual'));
+});
+
+
+test('topic field infers intent automatically, shows the result and offers undo',async t=>{
+ const calls=[];let state='empty';let refreshes=0;
+ const result=()=>({messages:state==='empty'?[]:[{source_id:'message-1',state,body:'Já chegou, falta comissionar.',message:'Situação atualizada.',question:'',can_undo:state==='applied',author:'Usuário',created_at:'2026-11-29T12:00:00Z',changes:[{title:'Reator',before:'Entrega pendente.',after:'Entregue. Falta comissionar.'}]}]});
+ await mount(t,async(url,options)=>{
+  calls.push({url,body:options?.body&&JSON.parse(options.body)});
+  if(url.endsWith('/updates')){state='applied';return reply({id:'message-1',status:'processing'});}
+  if(url.endsWith('/undo')){state='undone';return reply({ok:true});}
+  return reply(result());
+ },TopicQuickUpdate,{node:{id:'node',title:'Comissionamento'},onRefresh:async()=>{refreshes++;}});
+ assert.equal(document.querySelector('select'),null);assert.equal(document.querySelector('input[type=radio]'),null);
+ await ask('Já chegou, falta comissionar.');
+ assert.deepEqual(calls.find(c=>c.url.endsWith('/updates')).body,{body:'Já chegou, falta comissionar.'});
+ assert.match(document.body.textContent,/Aplicado/);assert.match(document.body.textContent,/Entregue. Falta comissionar/);
+ await act(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Desfazer alteração').click());
+ assert.match(document.body.textContent,/memória anterior foi restaurada/);assert.ok(refreshes>0);
 });

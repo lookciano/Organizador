@@ -16,6 +16,7 @@ export function sameLocation(a,b) { return !a||!b||normalized(a)===normalized(b)
 export function exactItemKey(item) {return [item.nodeId??item.node_id??'',normalized(item.title),normalized(item.location),normalized(item.discipline)].join('|');}
 export function observationDecision(old, entry, chronology=null) {
   if(!old)return {decision:'applied',reason:'Novo assunto.'};
+  if(entry.relation==='conflict')return {decision:'review',reason:'O documento contradiz uma correção registrada pelo usuário. Confirme qual informação deve valer.'};
   const differing=['location','discipline','supplier','responsible'].some(k=>entry[k]&&normalized(entry[k])!==normalized(old[k]))
     ||Boolean(entry.dueDate&&entry.dueDate!==old.due_date)
     ||Boolean(entry.status!=='informativo'&&entry.status!==old.status)

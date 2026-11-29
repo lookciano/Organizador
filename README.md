@@ -79,3 +79,12 @@ bash scripts/test-local-tidb.sh tests/ingestion.integration.mjs
 ```
 
 O teste compara todos os registros anteriores à migração, executa a inicialização duas vezes, preserva hashes de senha e verifica repetições, cronologia, transações, escopo do projeto e confirmação concorrente. A seleção de candidatos é textual; correspondências e repetições semânticas são avaliadas pela LLM. Casos ambíguos ainda exigem revisão humana.
+
+
+### Conversa automática no Relatório Vivo
+
+O campo de cada tópico aceita novidades, correções e organização sem seleção de modo. Apenas mensagens digitadas nesse campo são interpretadas como instruções; anexos e documentos continuam sendo tratados como fontes de fatos. Pedidos claros atualizam a memória consolidada do assunto; dúvidas retornam uma pergunta no próprio tópico. A organização suporta texto conciso, agrupamento por local e ações em primeiro lugar, herdados pelos subtópicos.
+
+Cada resultado guarda o pedido, autor, antes/depois e versões dos assuntos. Correções em assuntos existentes e alterações de apresentação oferecem **Desfazer**; se houve edição posterior, a reversão é recusada e o usuário deve enviar um novo pedido. Envios que também criam assuntos novos são ajustados por uma mensagem posterior. O histórico original permanece consultável. As últimas cinco mensagens aparecem junto do campo ao abri-lo.
+
+Três tabelas aditivas (`topic_messages`, `item_memory_boundaries`, `topic_presentation`) guardam a conversa, a memória corrigida e a apresentação. A geração de sínteses exclui versões históricas anteriores à correção dos seus insumos, preservando os registros originais no banco. Sínteses já em execução são invalidadas nos tópicos afetados para impedir gravação de resultados antigos. Resumos executivos são atualizados depois das sínteses; o Segundo Cérebro consulta a versão salva. Não há alteração em usuários, senhas ou permissões.

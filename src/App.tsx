@@ -284,30 +284,41 @@ export function ExecutiveSummaryView({ value, onRetry }: { value?: ExecutiveSumm
   </div>;
 }
 
-function TopicQuickUpdate({ projectId, node, onRefresh }: { projectId: string; node: Node; onRefresh: () => Promise<void> }) {
-  const [body, setBody] = useState("");
-  const [sending, setSending] = useState(false);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-
-  return <form className="live-quick-update" onSubmit={async (event) => {
-    event.preventDefault();
-    const note = body.trim();
-    if (!note || sending) return;
-    setSending(true);
-    setMessage("");
-    setError("");
-    try {
-      await post(`/api/projects/${projectId}/nodes/${node.id}/updates`, { body: note });
-      setBody("");
-      setMessage("Informação recebida. Ela aparecerá aqui após a análise.");
-      await onRefresh();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível enviar a atualização"); }
-    finally { setSending(false); }
-  }}>
-    <div className="live-quick-update-row"><textarea aria-label={`Escrever atualização em ${node.title}`} rows={1} maxLength={180000} value={body} onChange={(event) => { setBody(event.target.value); setMessage(""); setError(""); }} placeholder="Escreva uma atualização deste tópico..." /><button type="submit" disabled={!body.trim() || sending}>{sending ? "Enviando..." : "Adicionar"}</button></div>
-    {message && <small role="status">{message}</small>}{error && <small className="live-quick-update-error" role="alert">{error}</small>}
-  </form>;
+type TopicMessage = {source_id:string;state:string;body:string;message:string;question:string;can_undo:boolean;author:string;created_at:string;changes:{title:string;before:string;after:string}[]};
+export function TopicQuickUpdate({ projectId, node, onRefresh }: { projectId: string; node: Node; onRefresh: () => Promise<void> }) {
+  const [body,setBody]=useState("");
+  const [sending,setSending]=useState(false);
+  const [messages,setMessages]=useState<TopicMessage[]>([]);
+  const [error,setError]=useState("");
+  const [revision,setRevision]=useState(0);
+  const [conversationOpen,setConversationOpen]=useState(false);
+  const refresh=useRef(onRefresh);refresh.current=onRefresh;
+  const delivered=useRef(new Set<string>());
+  const base=`/api/projects/${projectId}/nodes/${node.id}`;
+  useEffect(()=>{
+    if(!conversationOpen&&!revision)return;
+    let active=true;let timer:ReturnType<typeof setTimeout>;
+    const load=async()=>{try{
+      const result=await api<{messages:TopicMessage[]}>(`${base}/conversation`);
+      if(!active)return;setMessages(result.messages);
+      let changed=false;
+      for(const m of result.messages)if(m.state!=='pending'&&!delivered.current.has(m.source_id+':'+m.state)){delivered.current.add(m.source_id+':'+m.state);if(revision>0)changed=true;}
+      if(changed)await refresh.current();
+      if(active&&result.messages.some(m=>m.state==='pending'))timer=setTimeout(()=>void load(),2000);
+    }catch(cause){if(active){setError(cause instanceof Error?cause.message:"Falha ao consultar a conversa");timer=setTimeout(()=>void load(),5000);}}};
+    void load();return()=>{active=false;clearTimeout(timer);};
+  },[base,revision,conversationOpen]);
+  const pending=messages.some(m=>m.state==='pending');
+  return <div className="live-quick-update">
+    {!conversationOpen&&!revision&&<button type="button" className="chat-link" onClick={()=>setConversationOpen(true)}>Ver conversas anteriores</button>}
+    {messages.length>0&&<details open={Boolean(revision)}><summary>Conversa e correções deste tópico ({messages.length})</summary>{messages.map(m=><article key={m.source_id} className="knowledge-block"><small>{m.author} · {dateTime(m.created_at)}</small><p><strong>Pedido:</strong> {m.body}</p><p role="status">{m.state==='pending'?'Interpretando a mensagem…':m.state==='undone'?'Alteração desfeita. A memória anterior foi restaurada.':m.state==='applied'?`Aplicado. ${m.message} A síntese e os resumos serão atualizados.`:m.message}</p>{m.question&&m.state==='clarify'&&<p><strong>{m.question}</strong> Responda no campo abaixo.</p>}{m.changes.length>0&&<details><summary>Conferir o que mudou</summary>{m.changes.map((c,i)=><div key={i}><strong>{c.title}</strong><p>Antes: {c.before||'Assunto novo'}</p><p>Agora: {c.after}</p></div>)}</details>}{m.can_undo&&<button type="button" disabled={sending} onClick={async()=>{setSending(true);setError("");try{await post(`/api/projects/${projectId}/topic-messages/${m.source_id}/undo`,{});setRevision(v=>v+1);await onRefresh();}catch(cause){setError(cause instanceof Error?cause.message:"Não foi possível desfazer");}finally{setSending(false);}}}>Desfazer alteração</button>}{m.state==='failed'&&<button type="button" onClick={()=>setBody(m.body)}>Editar e reenviar pedido</button>}</article>)}</details>}
+    <form onSubmit={async event=>{
+      event.preventDefault();const note=body.trim();if(!note||sending||pending)return;
+      setSending(true);setError("");try{await post(`${base}/updates`,{body:note});setBody("");setRevision(v=>v+1);}catch(cause){setError(cause instanceof Error?cause.message:"Não foi possível enviar");}finally{setSending(false);}
+    }}><div className="live-quick-update-row"><textarea aria-label={`Escrever atualização em ${node.title}`} onFocus={()=>setConversationOpen(true)} rows={2} maxLength={180000} value={body} onChange={event=>{setBody(event.target.value);setError("");}} placeholder="Conte uma novidade ou peça uma correção: ‘já foi entregue, falta apenas comissionar’ ou ‘deixe mais objetivo’…"/><button type="submit" disabled={!body.trim()||sending||pending}>{sending?'Enviando…':pending?'Interpretando…':'Enviar'}</button></div></form>
+    <small>Novidades, correções e organização são interpretadas automaticamente. O histórico fica preservado.</small>
+    {error&&<small className="live-quick-update-error" role="alert">{error}</small>}
+  </div>;
 }
 
 function LivingReportView({ project, items, nodes, topicSummaries, executiveSummaries, syncedAt, onRefresh, onOpen, onCompose }: {
