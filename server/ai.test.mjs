@@ -499,8 +499,8 @@ test('assunto com várias subestações usa a data de cada local sem copiar a da
   });
 });
 
-test('síntese inclui um ponto para todo assunto mesmo quando a IA deixa algum de fora', async () => {
-  await mockAnalysis({ bullets: [{ item_id: 'a', text: 'Entrega do equipamento ainda pendente.' }], important_change: '', changed_item_id: '', change_before: '', change_after: '' }, async () => {
+test('síntese completa apresenta um ponto por assunto com seus metadados', async () => {
+  await mockAnalysis({ bullets: [{ item_id: 'a', text: 'Entrega do equipamento ainda pendente.', locations: [] }, { item_id: 'b', text: 'Testes em andamento.', locations: [] }], important_change: '', changed_item_id: '', change_before: '', change_after: '' }, async () => {
     const result = await summarizeTopicHistory({
       projectName: 'Teste', topicPath: 'Equipamentos',
       items: [
@@ -807,7 +807,7 @@ test('síntese incremental reenvia só o delta posterior à síntese anterior', 
   globalThis.fetch = async (_url, options) => {
     const prompt = JSON.parse(options.body).input[1].content[0].text;
     prompts.push(prompt);
-    return { ok: true, json: async () => ({ output_text: JSON.stringify({ bullets: [{ id: 'x', existingId: 'a', title: 'Entrega', situation: 'Em andamento', suppliers: '', deadlines: '', notes: 'Pendência de setembro segue válida; laudo novo recebido em 21/10.' }], important_change: '', changed_item_id: '', change_before: '', change_after: '' }) }) };
+    return { ok: true, json: async () => ({ output_text: JSON.stringify({ bullets: [{ item_id: 'a', text: 'Pendência de setembro segue válida; laudo novo recebido em 21/10.', locations: [] }], important_change: '', changed_item_id: '', change_before: '', change_after: '' }) }) };
   };
   const item = { id: 'a', title: 'Cubículo', node_path: 'Equipamentos > Cubículos', updated_at: '2026-10-21T10:00:00Z', status: 'em_andamento', summary: 'Aguardando laudo.', location: 'Ourolândia', responsible: '', supplier: '', due_date: '', attention: 0 };
   const updates = [
@@ -980,5 +980,30 @@ test('organization rephrases every consolidated item without rereading historica
    updates:[{id:'old',item_id:'a',created_at:'2026-11-01T12:00:00Z',summary:'HISTORICO_ANTIGO',evidence:'',new_status:'pendente'}]});
   const prompt=request().input[1].content[0].text;
   assert.match(prompt,/Inspeção pendente/);assert.match(prompt,/Laudo recebido/);assert.doesNotMatch(prompt,/HISTORICO_ANTIGO/);assert.match(request().input[0].content,/Escreva de forma concisa/);
+ });
+});
+
+test('subitem synthesis repairs only missing IDs using consolidated memory and new information',async()=>{
+ const oldKey=process.env.OPENROUTER_API_KEY,oldFetch=globalThis.fetch;process.env.OPENROUTER_API_KEY='test-key';const requests=[];
+ const bullet=(id,text)=>({item_id:id,text,locations:[]});
+ globalThis.fetch=async(_url,options)=>{const request=JSON.parse(options.body);requests.push(request);const bullets=requests.length===1?[bullet('ouro','Cubículo de Ourolândia entregue.')]:[bullet('pau','Cubículo de Pau Ferro: testes pendentes com Ana.')];return {ok:true,json:async()=>({output_text:JSON.stringify({bullets,important_change:'',changed_item_id:'',change_before:'',change_after:''})})};};
+ try{
+  const result=await summarizeTopicHistory({projectName:'Teste',topicPath:'Equipamentos > Cubículos > Subitens',items:[{id:'ouro',title:'Ourolândia',summary:'Entregue.',updated_at:'2026-11-29T12:00:00Z'},{id:'pau',title:'Pau Ferro',summary:'Testes pendentes.',updated_at:'2026-11-29T12:00:00Z'}],priorState:[bullet('ouro','Entrega pendente.'),bullet('pau','Ana fará os testes.')],incrementalSince:'2026-11-28T12:00:00Z',updates:[{id:'old',item_id:'pau',summary:'HISTORICO_ANTIGO_NAO_REENVIAR',evidence:'',created_at:'2026-11-01T00:00:00Z'},{id:'new',item_id:'pau',summary:'Testes ainda pendentes.',evidence:'',created_at:'2026-11-29T12:00:00Z'}]});
+  assert.equal(requests.length,2);assert.deepEqual(requests[0].text.format.schema.properties.bullets.items.properties.item_id.enum,['ouro','pau']);assert.deepEqual(requests[1].text.format.schema.properties.bullets.items.properties.item_id.enum,['pau']);
+  const prompt=requests[1].input[1].content[0].text;assert.match(prompt,/Ana fará os testes/);assert.match(prompt,/Testes ainda pendentes/);assert.doesNotMatch(prompt,/HISTORICO_ANTIGO_NAO_REENVIAR|Cubículo de Ourolândia/);
+  assert.match(result.summary,/Ourolândia entregue/);assert.match(result.summary,/testes pendentes com Ana/);assert.equal(result.state.length,2);
+ }finally{globalThis.fetch=oldFetch;if(oldKey===undefined)delete process.env.OPENROUTER_API_KEY;else process.env.OPENROUTER_API_KEY=oldKey;}
+});
+
+test('a single subitem with an invalid ID is retried once and never saved as a false success',async()=>{
+ const oldKey=process.env.OPENROUTER_API_KEY,oldFetch=globalThis.fetch;process.env.OPENROUTER_API_KEY='test-key';let calls=0;
+ globalThis.fetch=async()=>{calls++;return {ok:true,json:async()=>({output_text:JSON.stringify({bullets:[{item_id:'topic-id-instead-of-item-id',text:'Texto sem vínculo.',locations:[]}],important_change:'',changed_item_id:'',change_before:'',change_after:''})})};};
+ try{await assert.rejects(summarizeTopicHistory({projectName:'Teste',topicPath:'Cubículos > Ourolândia',items:[{id:'item',title:'Cubículo',summary:'Memória correta.',updated_at:'2026-11-29'}],priorState:[{item_id:'item',text:'Memória correta.',locations:[]}],incrementalSince:'2026-11-28',updates:[]}),{code:'SUMMARY_COVERAGE_MISSING'});assert.equal(calls,2);}
+ finally{globalThis.fetch=oldFetch;if(oldKey===undefined)delete process.env.OPENROUTER_API_KEY;else process.env.OPENROUTER_API_KEY=oldKey;}
+});
+
+test('empty bullets cannot hide missing coverage, including on the first synthesis',async()=>{
+ await mockAnalysis({bullets:[{item_id:'item',text:' ',locations:[]}],important_change:'',changed_item_id:'',change_before:'',change_after:''},async()=>{
+  await assert.rejects(summarizeTopicHistory({projectName:'Teste',topicPath:'Cubículos > Pau Ferro',items:[{id:'item',title:'Cubículo',summary:'Dados salvos.',updated_at:'2026-11-29'}],updates:[]}),{code:'SUMMARY_COVERAGE_MISSING'});
  });
 });

@@ -1,3 +1,4 @@
+import { recoverIncompleteTopicSummaries } from './summary-recovery.mjs';
 import { editStructure, readStructure } from './structure-editor.mjs';
 import { processTopicConversation, undoTopicMessage } from './topic-conversation.mjs';
 import { persistSourceEntries, writeCurrentItem } from './source-ingestion.mjs';
@@ -790,6 +791,10 @@ app.use((error, _req, res, _next) => {
 });
 
 await initializeDatabase();
+if(process.env.OPENROUTER_API_KEY||process.env.OPENAI_API_KEY){
+  const recovered=await recoverIncompleteTopicSummaries(db());
+  if(recovered)console.info('Sínteses incompletas reagendadas:',recovered);
+}
 const [unfinishedSources] = await db().execute("SELECT id,project_id FROM sources WHERE analysis_status IN ('pending','processing') ORDER BY created_at");
 for (const source of unfinishedSources) void startSourceProcessing(source.id, source.project_id);
 const [unfinishedSummaries] = await db().execute("SELECT DISTINCT project_id FROM topic_summaries WHERE analysis_status IN ('pending','processing') OR (analysis_status='failed' AND analysis_error LIKE '%Data too long for column%')");

@@ -243,3 +243,9 @@ test('structure is read-only for members and reloads on concurrent edits without
  await act(()=>root.render(createElement(StructureEditor,{nodes:structureFixture,projectId:'a',owner:true,onRefresh:async()=>{}})));
  await clickText('＋ Novo item');await input(document.querySelector('[aria-label="Nome do item"]'),'Proteção');await submit();assert.match(document.querySelector('[role="alert"]').textContent,/outra pessoa/);assert.equal(document.querySelector('[aria-label="Nome do item"]').value,'Proteção');assert.ok(reads>=2);
 });
+
+test('incomplete subitem synthesis keeps the previous text and offers a clear retry',async t=>{
+ let retries=0;
+ await mount(t,async()=>reply({}),TopicSynthesis,{value:{node_id:'pau',summary:'• Cubículo: testes pendentes com Ana.',analysis_status:'failed',analysis_error:'A IA retornou uma síntese incompleta. A versão anterior foi preservada.',important_change:'',generated_at:'2026-11-29T12:00:00Z'},onRetry:async()=>{retries++;}});
+ assert.match(document.body.textContent,/testes pendentes com Ana/);assert.match(document.body.textContent,/resposta incompleta/);assert.match(document.body.textContent,/anterior foi preservada/);await clickText('Tentar novamente');assert.equal(retries,1);
+});

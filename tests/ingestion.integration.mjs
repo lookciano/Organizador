@@ -1,3 +1,4 @@
+import {recoverIncompleteTopicSummaries} from '../server/summary-recovery.mjs';
 import {loadTopicConversation,applyTopicPlan,undoTopicMessage} from '../server/topic-conversation.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -160,6 +161,20 @@ test('TiDB: additive migration, preserved accounts and safe ingestion', {skip:!t
   const [[created]]=await sql.execute('SELECT id,summary FROM items WHERE latest_source_id=?',[addition.id]);assert.ok(created.id);assert.equal(created.summary,'Inspeção agendada.');
   await sql.beginTransaction();await assert.rejects(undoTopicMessage(sql,'project',addition.id,'owner'),{status:409});await sql.rollback();
   const [[retained]]=await sql.execute('SELECT COUNT(*) AS n FROM items WHERE id=?',[created.id]);assert.equal(retained.n,1);
+ });
+ await t.test('coverage recovery only queues matching failures once and preserves consolidated data',async()=>{
+  const message='A IA deixou de atualizar um assunto do recorte incremental';
+  const cases=[['repair','failed',message,0],['complete','completed','',0],['other-failure','failed','Rate limit',0],['archived-failure','failed',message,1]];
+  for(const [id,state,error,archived] of cases){
+   await sql.execute('INSERT INTO structure_nodes VALUES (?,?,?,?,?,?,?)',[id,'legacy',null,id,0,archived,stamp]);
+   await sql.execute('INSERT INTO topic_summaries (node_id,project_id,revision,summary,state_json,important_change,analysis_status,analysis_error,generated_at) VALUES (?,?,?,?,?,?,?,?,?)',[id,'legacy','rev-'+id,'Memória consolidada preservada.','[]','Decisão preservada.',state,error,stamp]);
+  }
+  const [before]=await sql.execute('SELECT * FROM topic_summaries WHERE project_id=? ORDER BY node_id',['legacy']);
+  assert.equal(await recoverIncompleteTopicSummaries(db()),1);
+  const [after]=await sql.execute('SELECT * FROM topic_summaries WHERE project_id=? ORDER BY node_id',['legacy']);
+  assert.deepEqual(after,before.map(r=>r.node_id==='repair'?{...r,analysis_status:'pending',analysis_error:null}:r));
+  await sql.execute("UPDATE topic_summaries SET analysis_status='failed',analysis_error=? WHERE node_id='repair'",[message]);
+  assert.equal(await recoverIncompleteTopicSummaries(db()),0);
  });
  const [[user]]=await sql.execute('SELECT password_hash FROM users WHERE id=?',['owner']);assert.equal(user.password_hash,'preserve-this-hash');
 });

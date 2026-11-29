@@ -141,7 +141,7 @@ async function generate(nodeId, projectId, revision) {
         void prepareExecutiveSummaries(projectId, [node], [{ node_id: nodeId, summary: result.summary, analysis_status: 'completed' }])
           .catch((error) => console.error('Falha ao agendar resumo executivo:', nodeId, error));
       }
-      console.info('Síntese concluída:', nodeId, { segundos: Math.round((Date.now() - started) / 1000), assuntos: items.length });
+      console.info(saved.affectedRows ? 'Síntese concluída:' : 'Síntese de versão superada descartada:', nodeId, { segundos: Math.round((Date.now() - started) / 1000), assuntos: items.length });
     } catch (error) { await connection.rollback(); throw error; }
     finally { connection.release(); }
   } catch (error) {

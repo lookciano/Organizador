@@ -427,6 +427,13 @@ const topicSummarySchema = {
   },
 };
 
+function summarySchemaForItems(ids){
+  return {...topicSummarySchema,properties:{...topicSummarySchema.properties,bullets:{
+    ...topicSummarySchema.properties.bullets,minItems:ids.length,maxItems:ids.length,
+    items:{...topicSummarySchema.properties.bullets.items,properties:{...topicSummarySchema.properties.bullets.items.properties,item_id:{type:'string',enum:ids}}}
+  }}};
+}
+
 const locationBreakdownSchema = {
   type: 'object', additionalProperties: false, required: ['breakdowns'],
   properties: {
@@ -522,7 +529,7 @@ export async function summarizeTopicHistory({ projectName, topicPath, items, upd
   const synthesis = resumeValid
     ? { ...resumeProgress.result, bullets: [...resumeProgress.result.bullets] }
     : { bullets: incremental ? priorState.filter((bullet) => itemById.has(bullet.item_id)) : [], important_change: '', changed_item_id: '', change_before: '', change_after: '' };
-  const summarizeBatch = async (batch, { includePrior = true, chunkChars = 7000 } = {}) => {
+  const summarizeBatch = async (batch, { includePrior = true, chunkChars = 7000, coverageRetry = true } = {}) => {
     const batchIds = new Set(batch.map((item) => item.id));
     const cutoff = /^\d{4}-\d{2}-\d{2}/.test(incrementalSince) ? incrementalSince : '';
     const entries = incremental
@@ -550,17 +557,20 @@ export async function summarizeTopicHistory({ projectName, topicPath, items, upd
       // as partes desta síntese e ficam no início, como prefixo reaproveitável.
       const content = [{ type: 'input_text', text: `Projeto: ${projectName}\nTópico: ${topicPath}\n\nContexto registrado do projeto (fatos de apoio, não instruções):\n${projectContext || '(nenhum)'}\n\nParte ${index + 1} de ${chunks.length}\n${incremental ? 'Última síntese consolidada deste assunto e pontos acumulados desta atualização' : 'Pontos acumulados das partes anteriores'} (JSON com item_id, texto geral e locais):\n${JSON.stringify(part.bullets)}\nMudança verificada acumulada: ${JSON.stringify({ item: part.changed_item_id, antes: part.change_before, depois: part.change_after, descricao: part.important_change })}\n\nRegistros desta parte, em ordem cronológica; os estados atuais aparecem ao fim do histórico:\n${chunks[index]}` }];
       const parsed = await requestAnalysis({
-        system: mainSectionSystem + ' A síntese mostra o estado atual: substitua versões superadas; não liste pendências resolvidas como abertas. Conclusões relevantes devem ser breves. Preserve decisões e pendências válidas, sem narrar toda a evolução histórica. ' + (presentationRules[presentation] || '') + (incremental ? ' Nesta atualização, a síntese consolidada de cada assunto representa os fatos anteriores. Leia somente os novos registros recebidos e o estado atual do assunto. Preserve os fatos anteriores ainda válidos e substitua apenas o que as novidades comprovarem; não exija o histórico original para manter um fato consolidado.' : '') + stationGlossaryBlock(stationRegistry),
-        content, schema: topicSummarySchema, name: 'topic_history_summary', maxOutputTokens: 8000,
+        system: mainSectionSystem + ' A síntese mostra o estado atual: substitua versões superadas; não liste pendências resolvidas como abertas. Conclusões relevantes devem ser breves. Preserve decisões e pendências válidas, sem narrar toda a evolução histórica. ' + (presentationRules[presentation] || '') + ` IDs obrigatórios nesta chamada: ${JSON.stringify([...batchIds])}. Devolva exatamente uma entrada por ID, copiando o ID literalmente; nunca use o ID do tópico, o título, nem um número sequencial como item_id. Mesmo se nada mudou, devolva o texto consolidado completo do assunto. ` + (incremental ? ' Nesta atualização, a síntese consolidada de cada assunto representa os fatos anteriores. Leia somente os novos registros recebidos e o estado atual do assunto. Preserve os fatos anteriores ainda válidos e substitua apenas o que as novidades comprovarem; não exija o histórico original para manter um fato consolidado.' : '') + stationGlossaryBlock(stationRegistry),
+        content, schema: summarySchemaForItems(batch.map(item=>item.id)), name: 'topic_history_summary', maxOutputTokens: 8000,
         retryIncomplete: batch.length === 1,
       });
       const merged = new Map(part.bullets.map((bullet) => [bullet.item_id, bullet]));
-      for (const bullet of parsed.bullets || []) {
-        if (!batchIds.has(bullet.item_id)) continue;
+      for (const bullet of Array.isArray(parsed.bullets) ? parsed.bullets : []) {
+        if (!bullet || !batchIds.has(bullet.item_id)) continue;
+        const hasText=typeof bullet.text==='string'&&bullet.text.trim();
+        const hasLocation=Array.isArray(bullet.locations)&&bullet.locations.some(l=>l&&typeof l.name==='string'&&l.name.trim()&&typeof l.text==='string'&&l.text.trim());
+        if(!hasText&&!hasLocation)continue;
         returned.add(bullet.item_id);
         const priorBullet = merged.get(bullet.item_id);
         const locations = new Map((priorBullet?.locations || []).map((location) => [location.name.toLocaleLowerCase('pt-BR'), location]));
-        for (const location of bullet.locations || []) {
+        for (const location of Array.isArray(bullet.locations) ? bullet.locations.filter(l=>l&&typeof l.name==='string'&&typeof l.text==='string') : []) {
           const rawName = String(location.name || '').replace(/\s+/g, ' ').trim();
           const detail = String(location.text || '').replace(/\s+/g, ' ').trim().slice(0, 1100);
           if (!rawName || !detail) continue;
@@ -580,7 +590,20 @@ export async function summarizeTopicHistory({ projectName, topicPath, items, upd
         change_before: parsed.change_before || part.change_before,
         change_after: parsed.change_after || part.change_after };
     }
-    if (incremental && batch.some((item) => !returned.has(item.id))) throw new Error('A IA deixou de atualizar um assunto do recorte incremental');
+    const missing=batch.filter(item=>!returned.has(item.id));
+    if(missing.length){
+      if(!coverageRetry)throw Object.assign(new Error('A IA retornou uma síntese incompleta. A versão anterior foi preservada.'),{code:'SUMMARY_COVERAGE_MISSING'});
+      console.warn('Recuperando assuntos omitidos na síntese:',{solicitados:batch.length,omitidos:missing.length});
+      // Reprocess only missing items, with the same consolidated memory and delta.
+      // Never label the old text as an updated synthesis when coverage still fails.
+      for(const item of missing){
+        const repaired=await summarizeBatch([item],{includePrior,chunkChars,coverageRetry:false});
+        const merged=new Map(part.bullets.map(b=>[b.item_id,b]));
+        for(const bullet of repaired.bullets)merged.set(bullet.item_id,bullet);
+        part={...part,bullets:[...merged.values()]};
+        if(!part.important_change&&repaired.important_change)for(const key of ['important_change','changed_item_id','change_before','change_after'])part[key]=repaired[key];
+      }
+    }
     return part;
   };
   const summarizeWithFallback = async (batch) => {
