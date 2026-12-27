@@ -153,3 +153,9 @@ test('the canonical place list goes into the review prompt before the variable c
   if(previousModel===undefined)delete process.env.OPENROUTER_MODEL;else process.env.OPENROUTER_MODEL=previousModel;
  }
 });
+
+test('restored reports expose their original completion timestamp',()=>{
+ const updated_at='2026-04-01T01:45:00.000Z';
+ const job=publicAnalysis({state:'complete',updated_at,progress_json:'{}',result_json:'{"status":"answered"}'});
+ assert.equal(job.result.generatedAt,updated_at);
+});

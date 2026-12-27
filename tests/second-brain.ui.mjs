@@ -14,7 +14,7 @@ const { createRoot } = await import('react-dom/client');
 await mkdir('node_modules/.cache', { recursive: true });
 const temporary = await mkdtemp(resolve('node_modules/.cache/brain-test-'));
 await build({ entryPoints: ['src/App.tsx'], outfile: `${temporary}/app.mjs`, bundle: true, packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', logLevel: 'silent' });
-const { followUp, LivingReportView, StructureEditor, TopicQuickUpdate, OrganizeView, SecondBrainView, TasksView, CreateProject, TopicSynthesis, ExecutiveSummaryView } = await import(pathToFileURL(`${temporary}/app.mjs`));
+const { followUp, ReportsView, LivingReportView, StructureEditor, TopicQuickUpdate, OrganizeView, SecondBrainView, TasksView, CreateProject, TopicSynthesis, ExecutiveSummaryView } = await import(pathToFileURL(`${temporary}/app.mjs`));
 test.after(() => rm(temporary, { recursive: true, force: true }));
 const reply = data => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
@@ -329,4 +329,24 @@ test('follow-up panel prioritizes deadlines, opens records and clears after refr
  assert.equal(selected,'3');
  await act(()=>root.render(createElement(LivingReportView,{...props,items:items.map(item=>({...item,status:'concluido'}))})));
  assert.equal(document.querySelector('.follow-up'),null);
+});
+
+test('download uses the answer date in Brasilia even when downloaded later', async t=>{
+ let name;
+ t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){name=this.download;});
+ t.mock.method(window,'setTimeout',fn=>fn());
+ await mount(t,async()=>reply({status:'answered',generatedAt:'2026-04-01T01:45:00Z',paragraphs:[{text:'Situação atual',source_numbers:[]}],sources:[],warnings:[]}));
+ await ask('Faça um relatório');
+ document.querySelector('.knowledge-answer-heading .chat-link').click();
+ assert.equal(name,'Relatório do Segundo Cérebro - 2026-03-31.txt');
+});
+
+test('PDF title includes the report type, safe project name and date, then resets',async t=>{
+ const original=document.title;
+ let name;
+ t.mock.method(window,'print',()=>{name=document.title; window.dispatchEvent(new window.Event('afterprint'));});
+ await mount(t,async()=>reply({updates:[]}),ReportsView,{project:{id:'p',name:'Alfa/Beta'},nodes:[],contextCount:0});
+ document.querySelector('.page-heading button').click();
+ assert.match(name,/^Acompanhamento geral - Alfa-Beta - \d{4}-\d{2}-\d{2}$/);
+ assert.equal(document.title,original);
 });

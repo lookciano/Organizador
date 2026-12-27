@@ -27,7 +27,7 @@ export function publicAnalysis(row) {
   const p=json(row.progress_json);
   return {id:row.id,question:row.question,state:row.state==='working'&&row.lease_until<now()?'ready':row.state,
     progress:{phase:p.phase,completed:p.completed||0,total:p.total||0,comparisons_completed:p.compareIndex||0,comparisons_total:p.compareTotal||0,error:p.error||'',notice:p.notice||'',coverage:p.coverage||null},
-    result:row.result_json?json(row.result_json):null};
+    result:row.result_json?{...json(row.result_json),generatedAt:row.updated_at}:null};
 }
 async function checkpoint(id,token,progress,changes=async()=>{},result=null) {
   const sql=await db().getConnection();

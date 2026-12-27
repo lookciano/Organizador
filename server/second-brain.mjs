@@ -45,7 +45,7 @@ export function registerSecondBrainRoutes(app, requireUser, membership, run) {
         warnings.push('Não foi possível gerar uma resposta com referências válidas agora. Os trechos encontrados estão disponíveis abaixo; tente novamente.');
       }
       else warnings.push('A IA não está configurada neste ambiente. Exibindo somente os trechos encontrados.');
-      res.json({status:blocks.length?'answered':'unavailable',blocks,paragraphs:[],sources,warnings});
+      res.json({generatedAt:new Date().toISOString(),status:blocks.length?'answered':'unavailable',blocks,paragraphs:[],sources,warnings});
     } finally { activeQuestions.delete(req.user.id); }
   }));
   app.get('/api/projects/:projectId/knowledge/search', ...guard, run(async (req, res) => {

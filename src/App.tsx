@@ -539,7 +539,7 @@ export function LivingReportView({ project, items, nodes, topicSummaries, execut
   };
 
   return <div className="living-report">
-    <header className="living-header"><div><div className="eyebrow">RELATÓRIO VIVO · {full ? "LEITURA COMPLETA" : "VISÃO CONCISA"}</div><h1>{project.name}</h1><p>{project.description || "Acompanhe todos os tópicos do projeto, as pendências e o que mudou em cada assunto."}</p><small>Sincronizado em {dateTime(syncedAt)} · Atualização automática</small>{queuedSummaries + processingSummaries > 0 && <div className="report-summary-progress">Sínteses: {completedSummaries} concluídas · {processingSummaries} em análise · {queuedSummaries} na fila. O relatório anterior permanece disponível durante a atualização.</div>}</div><div className="living-header-actions"><button className="button secondary" disabled={refreshing} onClick={async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } }}>{refreshing ? "Atualizando..." : "↻ Atualizar agora"}</button><button className="button secondary" onClick={() => window.print()}>Imprimir / PDF ↗</button></div></header>
+    <header className="living-header"><div><div className="eyebrow">RELATÓRIO VIVO · {full ? "LEITURA COMPLETA" : "VISÃO CONCISA"}</div><h1>{project.name}</h1><p>{project.description || "Acompanhe todos os tópicos do projeto, as pendências e o que mudou em cada assunto."}</p><small>Sincronizado em {dateTime(syncedAt)} · Atualização automática</small>{queuedSummaries + processingSummaries > 0 && <div className="report-summary-progress">Sínteses: {completedSummaries} concluídas · {processingSummaries} em análise · {queuedSummaries} na fila. O relatório anterior permanece disponível durante a atualização.</div>}</div><div className="living-header-actions"><button className="button secondary" disabled={refreshing} onClick={async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } }}>{refreshing ? "Atualizando..." : "↻ Atualizar agora"}</button><button className="button secondary" onClick={() => printReport("Relatório Vivo - " + project.name)}>Imprimir / PDF ↗</button></div></header>
     <div className="living-summary"><span><strong>{items.length}</strong> assuntos registrados</span><span><strong>{openCount}</strong> em acompanhamento</span><span className={overdueCount ? "urgent" : ""}><strong>{overdueCount}</strong> atrasados</span><span className={attentionCount ? "urgent" : ""}><strong>{attentionCount}</strong> pontos de atenção</span>{unclassified.length > 0 && <a href="#topico-sem-categoria" className="category-summary"><strong>{unclassified.length}</strong> aguardando tópico</a>}<span><strong>{emptyLeafCount}</strong> tópicos sem registro</span></div>
     {historyError && <p className="report-history-error">O histórico anterior não carregou. Atualize a página para tentar novamente.</p>}
     <FollowUpPanel items={items} options={options} onOpen={onOpen} />
@@ -904,7 +904,39 @@ function PeopleView({ members, invitations, projectId, owner, onRefresh, setErro
   </>;
 }
 
-function ReportsView({ items, nodes, project, contextCount }: { items: Item[]; nodes: Node[]; project: Project; contextCount: number }) {
+const reportTypes: Record<string,string> = {
+  general: "Acompanhamento geral", responsibility: "Matriz de responsabilidades",
+  communication: "Matriz de comunicação", subject: "Relatório por assunto", recent: "Últimas atualizações",
+};
+
+function reportName(title: string, generatedAt = new Date().toISOString()) {
+  const day = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date(generatedAt));
+  const safe = title.replace(/[\\/:*?"<>|\x00-\x1f]+/g, "-").slice(0, 110).trim();
+  return safe + " - " + day;
+}
+
+function printReport(title: string, generatedAt?: string) {
+  const original = document.title;
+  const restore = () => {
+    document.title = original;
+    window.removeEventListener("afterprint", restore);
+  };
+  document.title = reportName(title, generatedAt);
+  window.addEventListener("afterprint", restore);
+  try { window.print(); } catch (error) { restore(); throw error; }
+}
+
+function downloadReport(text: string, generatedAt: string) {
+  const link = document.createElement("a");
+  link.download = reportName("Relatório do Segundo Cérebro", generatedAt) + ".txt";
+  link.href = URL.createObjectURL(new Blob(["\uFEFF", text], { type: "text/plain;charset=utf-8" }));
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+export function ReportsView({ items, nodes, project, contextCount }: { items: Item[]; nodes: Node[]; project: Project; contextCount: number }) {
   const [kind, setKind] = useState("general"); const [filter, setFilter] = useState(""); const [period, setPeriod] = useState<"today" | "week">("today");
   const [matrixAnalysis, setMatrixAnalysis] = useState<{ kind: string; filter: string; rows: MatrixContextRow[]; generatedAt: string } | null>(null);
   const [matrixBusy, setMatrixBusy] = useState(false);
@@ -939,6 +971,7 @@ function ReportsView({ items, nodes, project, contextCount }: { items: Item[]; n
   const byResponsible = list.reduce<Record<string, Item[]>>((groups, item) => { const key = item.responsible || "Não atribuído"; (groups[key] ||= []).push(item); return groups; }, {});
   const byPartner = list.reduce<Record<string, Item[]>>((groups, item) => { const key = item.supplier || "Não identificado"; (groups[key] ||= []).push(item); return groups; }, {});
   const currentAnalysis = matrixAnalysis?.kind === kind && matrixAnalysis.filter === filter ? matrixAnalysis : null;
+  const generatedAt = currentAnalysis?.generatedAt || new Date().toISOString();
   const analyzeMatrix = async () => {
     setMatrixBusy(true); setMatrixError("");
     try {
@@ -948,7 +981,7 @@ function ReportsView({ items, nodes, project, contextCount }: { items: Item[]; n
     finally { setMatrixBusy(false); }
   };
   const matrixPanel = (kind === "responsibility" || kind === "communication") && <section className="matrix-context"><div className="matrix-context-head"><div><h3>Análise com contexto do projeto</h3><p>A IA consulta o contexto e os assuntos atuais para sugerir relações entre ações, responsáveis, fornecedores e interlocutores. Confira as sugestões antes de utilizá-las.</p></div><button type="button" className="button secondary" disabled={matrixBusy || !list.length} onClick={() => void analyzeMatrix()}>{matrixBusy ? "Analisando..." : currentAnalysis ? "Atualizar análise" : "Analisar com contexto"}</button></div>{!contextCount && <p className="matrix-context-hint">Adicione fatos e documentos em Contexto para tornar a análise mais precisa.</p>}{matrixError && <p className="report-history-error">{matrixError}</p>}{currentAnalysis && <><small>Análise gerada em {dateTime(currentAnalysis.generatedAt)} · {currentAnalysis.rows.length} assunto(s)</small><div className="matrix-context-table"><table><thead><tr><th>Assunto / tópico</th><th>Responsável e ação</th><th>Fornecedor / contato</th><th>Comunicação e apoio</th></tr></thead><tbody>{currentAnalysis.rows.map((row) => <tr key={row.item_id}><td><strong>{row.title}</strong><small>{row.topic}</small></td><td>{row.responsible || "A definir"}{row.action && <small>Ação: {row.action}</small>}</td><td>{row.supplier || "Não identificado"}{row.contact && <small>Contato: {row.contact}</small>}</td><td>{row.channel && <small>Canal: {row.channel}</small>}{row.frequency && <small>Frequência: {row.frequency}</small>}{row.evidence && <small>Trecho de apoio: “{row.evidence}”</small>}{!row.channel && !row.frequency && !row.evidence && "A definir"}</td></tr>)}</tbody></table></div></>}</section>;
-  return <><div className="page-heading"><div><div className="eyebrow">SAÍDAS DO PROJETO</div><h1>Relatórios e matrizes</h1><p>Visões geradas a partir dos assuntos e suas fontes registradas.</p></div><button className="button secondary" onClick={() => window.print()}>Imprimir / salvar PDF ↗</button></div><div className="report-controls"><label>Tipo de relatório<select value={kind} onChange={(event) => setKind(event.target.value)}><option value="general">Acompanhamento geral</option><option value="responsibility">Matriz de responsabilidades</option><option value="communication">Matriz de comunicação</option><option value="subject">Relatório por assunto</option><option value="recent">Últimas atualizações</option></select></label><label>Categoria<select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">Todas as categorias</option>{nodes.filter((node) => !node.archived).map((node) => <option value={node.id} key={node.id}>{node.title}</option>)}</select></label>{kind === "recent" && <label>Período<select value={period} onChange={(event) => setPeriod(event.target.value as "today" | "week")}><option value="today">Hoje</option><option value="week">Últimos 7 dias</option></select></label>}</div>{matrixPanel}<article className="panel report"><div className="report-title"><span>RELATÓRIO DO PROJETO</span><h2>{project.name}</h2><p>Gerado em {new Date().toLocaleString("pt-BR")} · {list.length} assunto(s)</p></div>{historyError && <p className="report-history-error">Não foi possível carregar o histórico anterior; tente atualizar a página.</p>}{kind === "general" && <><div className="report-summary"><span><strong>{list.filter((item) => item.status !== "concluido").length}</strong> em acompanhamento</span><span><strong>{list.filter(isOverdue).length}</strong> atrasados</span><span><strong>{list.filter((item) => item.attention).length}</strong> pontos de atenção</span></div>{list.map((item) => <div className="report-entry" key={item.id}><div><h3>{item.title}</h3><Status item={item} /></div><p>{item.summary || "Sem resumo"}</p><small>{[item.location, item.discipline, item.supplier && `Fornecedor: ${item.supplier}`, item.responsible && `Responsável: ${item.responsible}`, item.due_date && `Prazo: ${date(item.due_date)}`].filter(Boolean).join(" · ")}</small><small>Última atualização em {date(item.latest_update_at || item.updated_at)}: {item.latest_update || item.summary || "Sem resumo"}</small><small>{item.update_count || 0} registro(s) no histórico · Fonte mais recente: {item.source_title || "Registro manual"}</small>{(itemHistory[item.id] || []).length > 1 && <div className="report-history"><strong>Atualizações anteriores</strong>{itemHistory[item.id].slice(1, 3).map((update, index) => <p key={`${update.created_at}-${index}`}><time>{date(update.created_at)}</time> · {update.summary}{update.source_title && <span> · Fonte: {update.source_title}</span>}</p>)}</div>}</div>)}</>}{kind === "responsibility" && Object.entries(byResponsible).map(([responsible, group]) => <div className="report-group" key={responsible}><h3>{responsible}</h3><ReportTable items={group || []} /></div>)}{kind === "communication" && <><p className="report-note">Esta matriz reúne interlocutores citados nas fontes. Canal e frequência de contato devem ser definidos pelo grupo.</p>{Object.entries(byPartner).map(([partner, group]) => <div className="report-group" key={partner}><h3>{partner}</h3><table><thead><tr><th>Assunto</th><th>Responsável</th><th>Situação</th><th>Última atualização</th></tr></thead><tbody>{(group || []).map((item) => <tr key={item.id}><td>{item.title}</td><td>{item.responsible || "A definir"}</td><td>{statusName[item.status]}</td><td>{date(item.updated_at)}</td></tr>)}</tbody></table></div>)}</>}{kind === "subject" && <ReportTable items={list} />}{kind === "recent" && <RecentUpdatesReport items={list} nodes={nodes} history={itemHistory} period={period} historyError={historyError} />}{kind !== "recent" && !list.length && <Empty icon="▣" title="Sem dados para este relatório" text="Registre informações ou altere o filtro para gerar a visão." />}</article></>;
+  return <><div className="page-heading"><div><div className="eyebrow">SAÍDAS DO PROJETO</div><h1>Relatórios e matrizes</h1><p>Visões geradas a partir dos assuntos e suas fontes registradas.</p></div><button className="button secondary" onClick={() => printReport(reportTypes[kind] + " - " + project.name, generatedAt)}>Imprimir / salvar PDF ↗</button></div><div className="report-controls"><label>Tipo de relatório<select value={kind} onChange={(event) => setKind(event.target.value)}><option value="general">Acompanhamento geral</option><option value="responsibility">Matriz de responsabilidades</option><option value="communication">Matriz de comunicação</option><option value="subject">Relatório por assunto</option><option value="recent">Últimas atualizações</option></select></label><label>Categoria<select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">Todas as categorias</option>{nodes.filter((node) => !node.archived).map((node) => <option value={node.id} key={node.id}>{node.title}</option>)}</select></label>{kind === "recent" && <label>Período<select value={period} onChange={(event) => setPeriod(event.target.value as "today" | "week")}><option value="today">Hoje</option><option value="week">Últimos 7 dias</option></select></label>}</div>{matrixPanel}<article className="panel report"><div className="report-title"><span>RELATÓRIO DO PROJETO</span><h2>{project.name}</h2><p>Gerado em {new Date(generatedAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · {list.length} assunto(s)</p></div>{historyError && <p className="report-history-error">Não foi possível carregar o histórico anterior; tente atualizar a página.</p>}{kind === "general" && <><div className="report-summary"><span><strong>{list.filter((item) => item.status !== "concluido").length}</strong> em acompanhamento</span><span><strong>{list.filter(isOverdue).length}</strong> atrasados</span><span><strong>{list.filter((item) => item.attention).length}</strong> pontos de atenção</span></div>{list.map((item) => <div className="report-entry" key={item.id}><div><h3>{item.title}</h3><Status item={item} /></div><p>{item.summary || "Sem resumo"}</p><small>{[item.location, item.discipline, item.supplier && `Fornecedor: ${item.supplier}`, item.responsible && `Responsável: ${item.responsible}`, item.due_date && `Prazo: ${date(item.due_date)}`].filter(Boolean).join(" · ")}</small><small>Última atualização em {date(item.latest_update_at || item.updated_at)}: {item.latest_update || item.summary || "Sem resumo"}</small><small>{item.update_count || 0} registro(s) no histórico · Fonte mais recente: {item.source_title || "Registro manual"}</small>{(itemHistory[item.id] || []).length > 1 && <div className="report-history"><strong>Atualizações anteriores</strong>{itemHistory[item.id].slice(1, 3).map((update, index) => <p key={`${update.created_at}-${index}`}><time>{date(update.created_at)}</time> · {update.summary}{update.source_title && <span> · Fonte: {update.source_title}</span>}</p>)}</div>}</div>)}</>}{kind === "responsibility" && Object.entries(byResponsible).map(([responsible, group]) => <div className="report-group" key={responsible}><h3>{responsible}</h3><ReportTable items={group || []} /></div>)}{kind === "communication" && <><p className="report-note">Esta matriz reúne interlocutores citados nas fontes. Canal e frequência de contato devem ser definidos pelo grupo.</p>{Object.entries(byPartner).map(([partner, group]) => <div className="report-group" key={partner}><h3>{partner}</h3><table><thead><tr><th>Assunto</th><th>Responsável</th><th>Situação</th><th>Última atualização</th></tr></thead><tbody>{(group || []).map((item) => <tr key={item.id}><td>{item.title}</td><td>{item.responsible || "A definir"}</td><td>{statusName[item.status]}</td><td>{date(item.updated_at)}</td></tr>)}</tbody></table></div>)}</>}{kind === "subject" && <ReportTable items={list} />}{kind === "recent" && <RecentUpdatesReport items={list} nodes={nodes} history={itemHistory} period={period} historyError={historyError} />}{kind !== "recent" && !list.length && <Empty icon="▣" title="Sem dados para este relatório" text="Registre informações ou altere o filtro para gerar a visão." />}</article></>;
 }
 
 function RecentUpdatesReport({ items, nodes, history, period, historyError }: { items: Item[]; nodes: Node[]; history: Record<string, HistoryEntry[]>; period: "today" | "week"; historyError: boolean }) {
@@ -981,8 +1014,8 @@ function ItemDrawer({ item, nodes, updates, projectId, close, onDone, setError }
 
 type KnowledgeSource = { number: number; kind: string; id: string; item_id?: string; node_id?: string; title: string; text: string; created_at: string; part: number };
 type KnowledgeBlock = { type: "paragraph" | "list" | "table"; title: string; text: string; items: string[]; columns: string[]; rows: string[][]; source_numbers: number[] };
-type KnowledgeAnswer = { coverage?: Coverage; comparisons?: Comparison[]; status: "answered" | "unavailable" | "no_evidence"; blocks?: KnowledgeBlock[]; paragraphs: { text: string; source_numbers: number[] }[]; sources: KnowledgeSource[]; warnings: string[]; message?: string };
-type KnowledgeTurn = { question: string; answer: KnowledgeAnswer };
+type KnowledgeAnswer = { generatedAt?: string; coverage?: Coverage; comparisons?: Comparison[]; status: "answered" | "unavailable" | "no_evidence"; blocks?: KnowledgeBlock[]; paragraphs: { text: string; source_numbers: number[] }[]; sources: KnowledgeSource[]; warnings: string[]; message?: string };
+type KnowledgeTurn = { generatedAt: string; question: string; answer: KnowledgeAnswer };
 const knowledgeText = (answer: KnowledgeAnswer, includeReferences = true) => answer.blocks?.length ? answer.blocks.map(b=>[b.title,b.text,...b.items.map(x=>`• ${x}`),...(b.columns.length ? [b.columns.join(" | "),...b.rows.map(r=>r.join(" | "))] : []),includeReferences ? `Fontes: ${b.source_numbers.map(n=>`[${n}]`).join(" ")}` : ""].filter(Boolean).join("\n")).join("\n\n") : answer.paragraphs.map(p=>p.text).join("\n\n");
 export function SecondBrainView({ projectId, onOpenSource }: { projectId: string; onOpenSource?: (source: KnowledgeSource) => void }) {
   const [question,setQuestion] = useState("");
@@ -992,7 +1025,7 @@ export function SecondBrainView({ projectId, onOpenSource }: { projectId: string
   const [deep,setDeep] = useState(false);
   const [originals,setOriginals] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const analysis=useProjectAnalysis<KnowledgeAnswer>(projectId,(prompt,result)=>{setTurns(old=>[...old,{question:prompt,answer:result}]);setQuestion(old=>old.trim()===prompt?"":old);});
+  const analysis=useProjectAnalysis<KnowledgeAnswer>(projectId,(prompt,result)=>{setTurns(old=>[...old,{question:prompt,answer:result,generatedAt:result.generatedAt || new Date().toISOString()}]);setQuestion(old=>old.trim()===prompt?"":old);});
   const busy=asking || (deep && (analysis.busy || analysis.pending));
   const ask = async (event: React.FormEvent) => {
     event.preventDefault();if(busy)return;setError("");
@@ -1004,7 +1037,7 @@ export function SecondBrainView({ projectId, onOpenSource }: { projectId: string
     setAsking(true);
     try {
       const answer=await post<KnowledgeAnswer>(`/api/projects/${projectId}/knowledge/ask`,{question:prompt,history});
-      setTurns(old=>[...old,{question:prompt,answer}]);setQuestion("");
+      setTurns(old=>[...old,{question:prompt,answer,generatedAt:answer.generatedAt || new Date().toISOString()}]);setQuestion("");
     } catch(cause){setError(cause instanceof Error?cause.message:"Não foi possível responder agora.");}
     finally{setAsking(false);}
   };
@@ -1014,13 +1047,20 @@ export function SecondBrainView({ projectId, onOpenSource }: { projectId: string
     <header className="knowledge-heading"><div><span className="eyebrow">SEGUNDO CÉREBRO</span><h1>Converse com o projeto</h1><p>Pergunte, peça relatórios ou organize ações a partir das sínteses e dos resumos salvos no Relatório vivo. Continue a conversa para ajustar a resposta.</p></div><button className="button secondary" disabled={busy || !turns.length} onClick={()=>{setTurns([]);setQuestion("");setError("");composer.current?.focus();}}>Nova conversa</button></header>
     {!turns.length && !busy && <section className="panel knowledge-welcome"><h2>O que vamos organizar?</h2><p>Escreva o que precisa e como quer receber a resposta. Depois, você pode pedir ajustes na mesma conversa.</p><div className="knowledge-suggestions">{prompts.map(p=><button key={p} onClick={()=>{setQuestion(p);composer.current?.focus();}}>{p}</button>)}</div></section>}
     <div className="knowledge-conversation" aria-label="Conversa com o projeto">
-      {turns.map(({question:prompt,answer},turnIndex)=>{
+      {turns.map(({question:prompt,answer,generatedAt},turnIndex)=>{
+        const reportText = answer.status === "answered" ? knowledgeText(answer)+"\n\n"+comparisonText(answer.comparisons || [])+"\n\n"+answer.sources.map(s=>`[${s.number}] ${s.title} — ${kindName[s.kind] || s.kind}`).join("\n") : "";
         const sourceId=(n:number)=>turnIndex ? `knowledge-source-${turnIndex}-${n}` : `knowledge-source-${n}`;
         const citations=(numbers:number[])=><span className="knowledge-citations">{numbers.map(n=><a key={n} href={`#${sourceId(n)}`} aria-label={`Conferir fonte ${n}`} onClick={()=>{const element=document.getElementById(sourceId(n));if(element){element.setAttribute("open","");element.closest(".knowledge-evidence")?.setAttribute("open","");}}}>[{n}]</a>)}</span>;
         return <article className="knowledge-turn" key={turnIndex}>
           <div className="knowledge-user"><small>VOCÊ</small><p>{prompt}</p></div>
           <section className="panel knowledge-answer" aria-label="Resposta do projeto">
-            <div className="knowledge-answer-heading"><span className="eyebrow">ASSISTENTE DO PROJETO</span>{answer.status==='answered' && <CopyTextButton label="Copiar resposta" text={knowledgeText(answer)+"\n\n"+comparisonText(answer.comparisons || [])+"\n\n"+answer.sources.map(s=>`[${s.number}] ${s.title} — ${kindName[s.kind] || s.kind}`).join("\n")} />}</div>
+            <div className="knowledge-answer-heading">
+              <span className="eyebrow">ASSISTENTE DO PROJETO</span>
+              {answer.status==='answered' && <>
+                <button className="chat-link" type="button" onClick={()=>downloadReport(reportText,generatedAt)}>Baixar relatório (.txt)</button>
+                <CopyTextButton label="Copiar resposta" text={reportText} />
+              </>}
+            </div>
             {answer.message && <p role="status">{answer.message}</p>}
             {answer.blocks?.length ? answer.blocks.map((b,i)=><div className="knowledge-block" key={i}>
               {b.title && <h2>{b.title}</h2>}{b.text && <p className="knowledge-paragraph">{b.text}</p>}
