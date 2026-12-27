@@ -14,7 +14,7 @@ const { createRoot } = await import('react-dom/client');
 await mkdir('node_modules/.cache', { recursive: true });
 const temporary = await mkdtemp(resolve('node_modules/.cache/brain-test-'));
 await build({ entryPoints: ['src/App.tsx'], outfile: `${temporary}/app.mjs`, bundle: true, packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', logLevel: 'silent' });
-const { StructureEditor, TopicQuickUpdate, OrganizeView, SecondBrainView, TasksView, CreateProject, TopicSynthesis, ExecutiveSummaryView } = await import(pathToFileURL(`${temporary}/app.mjs`));
+const { followUp, LivingReportView, StructureEditor, TopicQuickUpdate, OrganizeView, SecondBrainView, TasksView, CreateProject, TopicSynthesis, ExecutiveSummaryView } = await import(pathToFileURL(`${temporary}/app.mjs`));
 test.after(() => rm(temporary, { recursive: true, force: true }));
 const reply = data => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
@@ -248,4 +248,85 @@ test('incomplete subitem synthesis keeps the previous text and offers a clear re
  let retries=0;
  await mount(t,async()=>reply({}),TopicSynthesis,{value:{node_id:'pau',summary:'• Cubículo: testes pendentes com Ana.',analysis_status:'failed',analysis_error:'A IA retornou uma síntese incompleta. A versão anterior foi preservada.',important_change:'',generated_at:'2026-11-29T12:00:00Z'},onRetry:async()=>{retries++;}});
  assert.match(document.body.textContent,/testes pendentes com Ana/);assert.match(document.body.textContent,/resposta incompleta/);assert.match(document.body.textContent,/anterior foi preservada/);await clickText('Tentar novamente');assert.equal(retries,1);
+});
+
+test('living report opens concise, separates risks, and preserves full synthesis and history',async t=>{
+ const stamp=new Date().toISOString();
+ const item={node_id:'child',title:'Cubículos',status:'bloqueado',id:'i',summary:'Entrega atrasada.',updated_at:stamp};
+ const props={project:{id:'p',name:'Exemplo'},nodes:[{id:'root',title:'Aurora',parent_id:null},{id:'child',title:'Suprimentos',parent_id:'root'}],
+   items:[{...item,id:'j',title:'Reator',status:'concluido'},item],syncedAt:stamp,
+   topicSummaries:[{node_id:'child',analysis_status:'completed',summary:'Síntese integral.',important_change:'Prazo mudou.',generated_at:stamp}],executiveSummaries:[]};
+ let historyRequests=0;
+ await mount(t,async url=>{if(String(url).endsWith('/history'))historyRequests++;return reply({updates:[]});},LivingReportView,props);
+ assert.equal(historyRequests,0);
+ const find=s=>document.querySelector(s);
+ assert.match(find('.brief-change').textContent,/Prazo mudou/);
+ assert.match(find('#topico-child > .brief-row').textContent,/Cubículos/);
+ assert.equal(find('#topico-root > .brief-row'),null);
+ assert.equal(find('#topico-child details').open,false);
+ assert.match(find('#topico-child details').textContent,/Reator/);
+ const tab=label=>[...document.querySelectorAll('.brief-tabs button')].find(b=>b.textContent===label);
+ await act(()=>tab('Riscos').click());
+ assert.doesNotMatch(find('.brief-overview ul').textContent,/Reator/);
+ await act(()=>tab('Concluídos').click());
+ assert.match(find('.brief-overview ul').textContent,/Reator/);
+ await act(()=>find('.brief-switch').click());
+ assert.equal(find('#topico-child details').open,true);
+ assert.match(find('#topico-child details').textContent,/Síntese integral/);
+ await act(()=>find('#topico-child .live-history-toggle').click());
+ assert.equal(historyRequests,1);
+ assert.match(find('#topico-child .live-topic').textContent,/histórico completo/);
+});
+
+const followItem={id:'m',node_id:'mount',title:'Montagem QD-17',location:'Aurora',discipline:'Elétrica',
+  status:'pendente',updated_at:'2026-05-01T12:00:00',due_date:'',summary:'Aguardando a entrega do equipamento.'};
+const asOf=new Date('2026-05-31T15:00:00');
+
+test('follow-up compares local calendar days and ignores resolved or informational records',()=>{
+ const check=changes=>followUp([{...followItem,...changes}],asOf);
+ assert.match(check({})[0].reasons[0],/30 dias/);
+ assert.equal(check({latest_update_at:'2026-05-02T12:00:00'}).length,0);
+ assert.equal(check({status:'informativo',due_date:'2026-04-01'}).length,0);
+ assert.equal(check({status:'concluido',due_date:'2026-04-01'}).length,0);
+ assert.match(check({due_date:'2026-05-26'})[0].reasons[0],/vencido há 5 dias/);
+ assert.match(check({due_date:'2026-05-31'})[0].reasons[0],/Vence hoje/);
+ assert.match(check({due_date:'2026-06-03'})[0].reasons[0],/Vence em 3 dias/);
+ for(const due_date of ['2026-06-04','2026-02-31',''])assert.equal(check({due_date,updated_at:'2026-05-30T12:00:00'}).length,0);
+});
+
+test('follow-up compares only concurrent open forecasts in the same scope',()=>{
+ const a={...followItem,updated_at:'2026-05-30T12:00:00',due_date:'2026-07-01'};
+ const b={...a,id:'b',due_date:'2026-07-10'};
+ const [notice]=followUp([a,b],asOf);
+ assert.match(notice.reasons[0],/01\/07\/2026, 10\/07\/2026/);
+ assert.deepEqual(notice.related,[b]);
+ for(const change of [{node_id:'other'},{location:'Horizonte'},{status:'concluido'},{due_date:a.due_date}]){
+   assert.equal(followUp([a,{...b,...change}],asOf).length,0);
+ }
+});
+
+test('follow-up flags a later matching delivery without changing the waiting item',()=>{
+ const delivery={...followItem,id:'d',node_id:'supply',title:'Entrega QD17',updated_at:'2026-05-30T12:00:00',status:'concluido'};
+ const matches=items=>followUp([followItem,...items],asOf)[0].related;
+ assert.deepEqual(matches([delivery]),[delivery]);
+ assert.equal(followItem.status,'pendente');
+ for(const change of [{location:'Horizonte'},{title:'Entrega QD-19'},{updated_at:'2026-04-30T12:00:00'},{status:'pendente'}]){
+   assert.deepEqual(matches([{...delivery,...change}]),[]);
+ }
+ assert.deepEqual(matches([delivery,{...delivery,id:'extra'}]),[]);
+});
+
+test('follow-up panel prioritizes deadlines, opens records and clears after refresh',async t=>{
+ const items=Array.from({length:4},(_,i)=>({...followItem,id:String(i),title:'Montagem '+i,due_date:'2020-01-0'+(4-i)}));
+ const props={project:{id:'p',name:'Teste'},items,nodes:[{id:'mount',title:'Montagem',parent_id:null}],
+   topicSummaries:[],executiveSummaries:[],syncedAt:new Date().toISOString(),key:'a'};
+ let selected;
+ const root=await mount(t,async()=>reply({updates:[]}),LivingReportView,{...props,onOpen:async item=>{selected=item.id;}});
+ const panel=document.querySelector('.follow-up');
+ assert.equal(panel.querySelectorAll(':scope > ul > li').length,3);
+ assert.equal(panel.querySelector('details').open,false);
+ await act(()=>panel.querySelector('button').click());
+ assert.equal(selected,'3');
+ await act(()=>root.render(createElement(LivingReportView,{...props,items:items.map(item=>({...item,status:'concluido'}))})));
+ assert.equal(document.querySelector('.follow-up'),null);
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { exactItemKey, sameLocation, observationDecision } from './ingestion-policy.mjs';
+import { exactItemKey, similarSubject, sameLocation, observationDecision } from './ingestion-policy.mjs';
 
 export async function writeCurrentItem(sql, projectId, source, entry, old) {
   const id=old?.id||randomUUID();
@@ -28,7 +28,7 @@ export async function persistSourceEntries(sql, projectId, source, entries) {
   if(current?.analysis_status==='completed')return {applied:0,repeat:0,historical:0,review:0,alreadyProcessed:true};
   const counts={applied:0,repeat:0,historical:0,review:0};
   for(const entry of entries){
-    let old;
+    let old,possibleDuplicate=false;
     if(entry.existingItemId){
       const [[candidate]]=await sql.execute('SELECT * FROM items WHERE id=? AND project_id=? FOR UPDATE',[entry.existingItemId,projectId]);
       if(candidate&&sameLocation(candidate.location,entry.location))old=candidate;
@@ -36,10 +36,16 @@ export async function persistSourceEntries(sql, projectId, source, entries) {
     if(!old){
       const [candidates]=await sql.execute('SELECT * FROM items WHERE project_id=? AND (node_id=? OR (node_id IS NULL AND ? IS NULL)) FOR UPDATE',[projectId,entry.nodeId,entry.nodeId]);
       const exact=candidates.filter(item=>exactItemKey(item)===exactItemKey(entry));
+      if(!exact.length){
+        const nearby=candidates.filter(item=>similarSubject(entry,item));
+        if(nearby.length===1){old=nearby[0];possibleDuplicate=true;}
+      }
       if(exact.length===1){const [[fresh]]=await sql.execute('SELECT * FROM items WHERE id=? AND project_id=? FOR UPDATE',[exact[0].id,projectId]);if(fresh&&exactItemKey(fresh)===exactItemKey(entry))old=fresh;}
     }
     const [[chronology]]=old?await sql.execute('SELECT fact_date,item_updated_at FROM item_fact_dates WHERE item_id=? AND project_id=?',[old.id,projectId]):[[]];
-    const {decision,reason}=observationDecision(old,entry,chronology);
+    const {decision,reason}=possibleDuplicate
+      ? {decision:'review',reason:'Possível duplicidade na mesma caixa. Confira o equipamento e o local antes de atualizar.'}
+      : observationDecision(old,entry,chronology);
     const itemId=decision==='applied'?await writeCurrentItem(sql,projectId,source,entry,old):old.id;
     await sql.execute('INSERT INTO source_observations (id,project_id,source_id,item_id,entry_json,decision,reason,fact_date,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
       [randomUUID(),projectId,source.id,itemId,JSON.stringify(entry),decision,reason,entry.factDate||'',new Date().toISOString()]);

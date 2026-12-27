@@ -81,11 +81,15 @@ test('PR #1: TiDB migration, authorization and regression', { skip: !target, tim
     }
     throw new Error('Local server did not become healthy');
   }
-  await t.test('migration adds only the new table and preserves every existing row', async () => {
+  await t.test('migration adds only the expected tables and preserves every existing row', async () => {
     await start();
     assert.deepEqual(await fingerprints(), before);
     const [afterTables] = await admin.query('SHOW TABLES');
-    assert.deepEqual(afterTables.map(row => Object.values(row)[0]).filter(name => !tableNames.includes(name)), ['chatask_connections', 'chatask_operations', 'chatask_project_rooms', 'knowledge_analyses', 'knowledge_analysis_chunks', 'second_brain_tasks']);
+    assert.deepEqual(afterTables.map(row => Object.values(row)[0]).filter(name => !tableNames.includes(name)).sort(), [
+      'chatask_connections', 'chatask_operations', 'chatask_project_rooms',
+      'item_fact_dates', 'item_memory_boundaries', 'knowledge_analyses', 'knowledge_analysis_chunks',
+      'second_brain_tasks', 'source_observations', 'topic_messages', 'topic_presentation',
+    ]);
   });
   await t.test('second startup is idempotent and keeps existing users and rows', async () => {
     await stop(); await start(); assert.deepEqual(await fingerprints(), before);
@@ -249,18 +253,19 @@ test('PR #1: TiDB migration, authorization and regression', { skip: !target, tim
     const result=await transport.sendMail({from:'noreply@example.invalid',to:'member@example.invalid',subject:'Convite para Projeto teste',text:'Convite sintético para teste local.'});
     assert.deepEqual(result.envelope.to,['member@example.invalid']); assert.match(result.message.toString(),/Subject: Convite/);
   });
-  await t.test('natural language retrieval finds an unaccented equipment/location question without an AI key', async () => {
+  await t.test('raw items alone are not evidence for a living report answer', async () => {
     const result=await request('/api/projects/project-a/knowledge/ask',{method:'POST',body:{question:'me fala tudo sobre o cubículo de Ceara Mirim'}});
-    assert.equal(result.status,200);assert.equal(result.data.status,'unavailable');
-    assert.ok(result.data.sources.some(s=>s.kind==='assunto' && s.id==='item-a'));
-    assert.ok(result.data.sources.every(s=>!s.id.endsWith('-b')));
+    assert.equal(result.status,200);assert.equal(result.data.status,'no_evidence');
+    assert.deepEqual(result.data.sources,[]);
     assert.deepEqual(result.data.paragraphs,[]);
   });
   await t.test('saved synthesis and executive summary appear as dated evidence while archived topics stay excluded',async()=>{
     try {
       for(const nodeId of ['parent-a','archived-a']) await admin.execute('INSERT INTO topic_summaries (node_id,project_id,revision,summary,important_change,analysis_status,generated_at) VALUES (?,?,?,?,?,?,?)',[nodeId,'project-a','synthetic','Cubículo Ceará-Mirim: revisão pela engenharia.','','completed',stamp]);
       await admin.execute('INSERT INTO topic_executive_summaries (node_id,project_id,source_hash,summary,analysis_status,generated_at) VALUES (?,?,?,?,?,?)',['parent-a','project-a','synthetic','Cubículo Ceará-Mirim: pendência resumida.','completed',stamp]);
-      const result=await request('/api/projects/project-a/knowledge/ask',{method:'POST',body:{question:'Cubículo Ceará Mirim'}});
+      const result=await request('/api/projects/project-a/knowledge/ask',{method:'POST',body:{question:'me fala tudo sobre o cubículo de Ceara Mirim'}});
+      assert.equal(result.data.status,'unavailable');
+      assert.ok(result.data.sources.every(s=>['sintese','resumo'].includes(s.kind) && !s.id.endsWith('-b')));
       assert.equal(result.status,200);assert.ok(result.data.sources.some(s=>s.kind==='sintese' && s.created_at===stamp));assert.ok(result.data.sources.some(s=>s.kind==='resumo'));assert.ok(result.data.sources.every(s=>s.id!=='archived-a'));
     }finally{await admin.execute('DELETE FROM topic_summaries WHERE project_id=?',['project-a']);await admin.execute('DELETE FROM topic_executive_summaries WHERE project_id=?',['project-a']);}
   });

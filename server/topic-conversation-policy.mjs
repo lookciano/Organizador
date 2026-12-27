@@ -1,3 +1,4 @@
+import { differentEquipment, similarSubject, verifiedDate } from './ingestion-policy.mjs';
 export const presentationRules = {
   concise:'Escreva de forma concisa, com uma frase por situação ou ação. Retire repetições e detalhes superados; preserve pendências, decisões relevantes e responsáveis.',
   by_location:'Agrupe os fatos por subestação/local, deixando informações sem local em Informações gerais. Não misture fatos de locais diferentes.',
@@ -19,7 +20,11 @@ export function presentationChangedSince(nodeId,nodes,preferences,since){
   while(id&&!seen.has(id)){seen.add(id);if((preferences.get(id)?.updated_at||'')>since)return true;id=byId.get(id)?.parent_id;}
   return false;
 }
-export function validateTopicPlan(plan,items,nodes){
+function clarify(plan,question) {
+  return {...plan,intent:'clarify',message:'Preciso confirmar antes de atualizar.',question,patches:[],style:'unchanged'};
+}
+
+export function validateTopicPlan(plan,items,nodes,message=''){
   const fail=()=>{throw new Error('A interpretação não foi concluída com segurança. Reescreva indicando o assunto e a mudança desejada.');};
   if(!plan||!['add','correct','organize','mixed','clarify','no_change'].includes(plan.intent)||typeof plan.confidence!=='number'||plan.confidence<0||plan.confidence>1||typeof plan.message!=='string'||plan.message.length>1500||typeof plan.question!=='string'||plan.question.length>1500||!['unchanged',...Object.keys(presentationRules)].includes(plan.style)||!Array.isArray(plan.patches)||plan.patches.length>60)fail();
   if(plan.intent==='clarify'||plan.question||plan.confidence<0.9)return {...plan,intent:'clarify',patches:[],style:'unchanged',question:plan.question||'Qual assunto deve mudar e qual informação deve valer agora?'};
@@ -34,7 +39,36 @@ export function validateTopicPlan(plan,items,nodes){
   if(plan.intent==='organize'&&plan.patches.length)fail();
   if(plan.intent==='no_change'&&(plan.patches.length||plan.style!=='unchanged'))fail();
   if(['add','correct','mixed'].includes(plan.intent)&&!plan.patches.length&&plan.style==='unchanged')fail();
-  return plan;
+  const additions=[];
+  const patches=[];
+  for(const original of plan.patches){
+    const patch={...original};
+    const current=byId.get(patch.item_id);
+    if(!current){
+      if([...items,...additions].some(item=>similarSubject(patch,item))){
+        return clarify(plan,`Já existe um assunto parecido com “${patch.title}”. Qual assunto devo atualizar ou qual código distingue o novo equipamento?`);
+      }
+      additions.push(patch);
+    }
+    const date=verifiedDate(patch.fact_date,patch.date_evidence,message);
+    if(patch.fact_date && !date)return clarify(plan,'Qual é a data do acontecimento, separada do prazo previsto?');
+    if(date && current?.previous_fact_date && date<current.previous_fact_date){
+      return clarify(plan,`Já há uma informação de ${current.previous_fact_date}. O fato de ${date} é histórico ou corrige a situação atual?`);
+    }
+    if(current && differentEquipment(current.title,patch.title)){
+      return clarify(plan,`O código de “${patch.title}” difere de “${current.title}”. Qual equipamento devo atualizar?`);
+    }
+    if(current){
+      const clear=Array.isArray(patch.clear_fields)?patch.clear_fields:[];
+      for(const field of ['location','discipline','responsible','supplier','due_date']){
+        if(!patch[field].trim() && !clear.includes(field))patch[field]=current[field]||'';
+      }
+      if(current.attention && !clear.includes('attention'))patch.attention=true;
+    }
+    patch.fact_date=date;
+    patches.push(patch);
+  }
+  return {...plan,patches};
 }
 
 // Corrected memory replaces pre-correction evidence in future synthesis inputs.

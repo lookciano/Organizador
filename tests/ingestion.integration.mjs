@@ -136,7 +136,7 @@ test('TiDB: additive migration, preserved accounts and safe ingestion', {skip:!t
   const messageSource=async(id,body)=>{await source(id);await sql.execute('INSERT INTO topic_messages (source_id,project_id,node_id,state,message,question,changes_json,created_at) VALUES (?,?,?,?,?,?,?,?)',[id,'project','node','pending','','','{}',new Date().toISOString()]);return {id,project_id:'project',target_node_id:'node',author_id:'owner',body};};
   const src=await messageSource('correction','Corrija: entregue, falta somente comissionar. Responsável ainda não definido.');
   const snapshot=await loadTopicConversation('project','node',sql);snapshot.presentation=null;
-  const patch={item_id:old.id,node_id:'node',title:old.title,summary:'Entregue; falta apenas comissionar. Responsável não definido.',location:old.location,discipline:old.discipline,supplier:old.supplier,responsible:'',status:'em_andamento',due_date:'',attention:false};
+  const patch={item_id:old.id,node_id:'node',title:old.title,summary:'Entregue; falta apenas comissionar. Responsável não definido.',location:old.location,discipline:old.discipline,supplier:old.supplier,responsible:'',status:'em_andamento',due_date:'',attention:false,clear_fields:['responsible','attention']};
   const plan={intent:'correct',confidence:0.99,message:'Situação corrigida.',question:'',style:'unchanged',patches:[patch]};
   const [[historyBefore]]=await sql.execute('SELECT COUNT(*) AS n FROM item_updates WHERE item_id=?',[old.id]);
   await sql.beginTransaction();assert.equal(await applyTopicPlan(sql,src,snapshot,plan),true);await sql.commit();
@@ -160,6 +160,15 @@ test('TiDB: additive migration, preserved accounts and safe ingestion', {skip:!t
   await sql.beginTransaction();await applyTopicPlan(sql,addition,freshSnapshot,{...plan,intent:'add',patches:[{...patch,item_id:'',title:'Inspeção do transformador',summary:'Inspeção agendada.'}]});await sql.commit();
   const [[created]]=await sql.execute('SELECT id,summary FROM items WHERE latest_source_id=?',[addition.id]);assert.ok(created.id);assert.equal(created.summary,'Inspeção agendada.');
   await sql.beginTransaction();await assert.rejects(undoTopicMessage(sql,'project',addition.id,'owner'),{status:409});await sql.rollback();
+  const duplicate=await messageSource('topic-duplicate','Inspeção do trafo.');
+  await sql.beginTransaction();
+  const applied=await applyTopicPlan(sql,duplicate,freshSnapshot,{...plan,intent:'add',patches:[{...patch,item_id:'',title:'Inspeção do trafo'}]});
+  await sql.commit();
+  assert.equal(applied,false);
+  const [[clarification]]=await sql.execute('SELECT state FROM topic_messages WHERE source_id=?',[duplicate.id]);
+  assert.equal(clarification.state,'clarify');
+  const review=await ingest(await source('alias-document'),[{...base,title:'Inspeção do trafo',location:patch.location,discipline:patch.discipline}]);
+  assert.equal(review.review,1);
   const [[retained]]=await sql.execute('SELECT COUNT(*) AS n FROM items WHERE id=?',[created.id]);assert.equal(retained.n,1);
  });
  await t.test('coverage recovery only queues matching failures once and preserves consolidated data',async()=>{
