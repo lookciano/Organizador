@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { db } from './db.mjs';
-import { interpretTopicMessage } from './ai.mjs';
+import { interpretTopicMessage, structurePaths } from './ai.mjs';
 import { loadProjectContext,selectProjectContext } from './project-context.mjs';
 import { scopedNodes,validateTopicPlan } from './topic-conversation-policy.mjs';
 const parse=value=>typeof value==='string'?JSON.parse(value):value;
@@ -18,7 +18,9 @@ export async function loadTopicConversation(projectId,nodeId,database=db()){
   const byDate=new Map(dates.map(d=>[d.item_id,d]));
   const byBoundary=new Map(boundaries.map(b=>[b.item_id,b]));
   for(const item of items){item.previous_fact_date=byDate.get(item.id)?.item_updated_at===item.updated_at?byDate.get(item.id).fact_date:'';const memory=memories.get(item.id),boundary=byBoundary.get(item.id);item.consolidated_text=boundary&&(!memory||boundary.cutoff_at>=memory.at)?boundary.canonical_text:memory?.text||item.summary;}
-  return {topic,nodes,items};
+  // Resolve ancestors before discarding other branches. Only scoped IDs are editable.
+  const path=structurePaths(allNodes).find(node=>node.id===nodeId).path;
+  return {topic:{...topic,path},nodes,items};
 }
 async function invalidateTopicMemories(sql,projectId,nodeIds,presentationNode=''){
   const [nodes]=await sql.execute('SELECT id,parent_id FROM structure_nodes WHERE project_id=?',[projectId]);
@@ -28,10 +30,19 @@ async function invalidateTopicMemories(sql,projectId,nodeIds,presentationNode=''
   if(ids.size)await sql.execute(`UPDATE topic_summaries SET revision=?,analysis_status='pending' WHERE project_id=? AND node_id IN (${[...ids].map(()=>'?').join(',')})`,[randomUUID(),projectId,...ids]);
 }
 export async function applyTopicPlan(sql,source,snapshot,rawPlan){
-  const plan=validateTopicPlan(rawPlan,snapshot.items,snapshot.nodes),projectId=source.project_id;
+  const projectId=source.project_id;
   await sql.execute('SELECT id FROM projects WHERE id=? FOR UPDATE',[projectId]);
   const [[job]]=await sql.execute('SELECT state FROM topic_messages WHERE source_id=? AND project_id=? FOR UPDATE',[source.id,projectId]);
   if(!job||!['pending','failed'].includes(job.state))return false;
+  // Recheck additions under the project lock, including concurrent messages.
+  let plan=validateTopicPlan(rawPlan,snapshot.items,snapshot.nodes,source.body);
+  if(plan.patches.some(p=>!p.item_id)){
+    const targets=[...new Set(plan.patches.filter(p=>!p.item_id).map(p=>p.node_id))];
+    const [fresh]=await sql.execute(`SELECT id,node_id,title,summary,location,discipline FROM items WHERE project_id=? AND node_id IN (${targets.map(()=>'?').join(',')}) FOR UPDATE`,[projectId,...targets]);
+    const current=new Map(snapshot.items.map(i=>[i.id,i]));
+    for(const row of fresh)current.set(row.id,{...current.get(row.id),...row});
+    plan=validateTopicPlan(rawPlan,[...current.values()],snapshot.nodes,source.body);
+  }
   const beforeMap=new Map(snapshot.items.map(i=>[i.id,i])),changes=[];
   for(const patch of plan.patches){
     if(patch.item_id){const [[fresh]]=await sql.execute('SELECT * FROM items WHERE id=? AND project_id=? FOR UPDATE',[patch.item_id,projectId]);if(!fresh||fresh.updated_at!==beforeMap.get(patch.item_id)?.updated_at)throw conflict();}
@@ -40,7 +51,7 @@ export async function applyTopicPlan(sql,source,snapshot,rawPlan){
   for(const patch of plan.patches){
     const before=patch.item_id?beforeMap.get(patch.item_id):null,id=patch.item_id||randomUUID(),stamp=tick(before?.updated_at);
     const fields=['summary','location','discipline','supplier','responsible','status','due_date','attention'];
-    if(before&&fields.every(f=>f==='attention'?Boolean(before[f])===patch[f]:String(before[f]||'')===patch[f]))continue;
+    if(before&&(!patch.fact_date||patch.fact_date===before.previous_fact_date)&&fields.every(f=>f==='attention'?Boolean(before[f])===patch[f]:String(before[f]||'')===patch[f]))continue;
     if(before){
       await sql.execute(`UPDATE items SET ${fields.map(f=>`${f}=?`).join(',')},latest_source_id=?,updated_at=? WHERE id=? AND project_id=?`,[...fields.map(f=>f==='attention'?Number(patch[f]):patch[f]),source.id,stamp,id,projectId]);
     }else{
@@ -49,7 +60,7 @@ export async function applyTopicPlan(sql,source,snapshot,rawPlan){
     await sql.execute('INSERT INTO item_updates (id,item_id,source_id,author_id,summary,evidence,previous_status,new_status,created_at) VALUES (?,?,?,?,?,?,?,?,?)',[randomUUID(),id,source.id,source.author_id,patch.summary,source.body.slice(0,2000),before?.status||null,patch.status,stamp]);
     await sql.execute('INSERT INTO item_memory_boundaries (item_id,project_id,cutoff_at,canonical_text,source_id) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE cutoff_at=VALUES(cutoff_at),canonical_text=VALUES(canonical_text),source_id=VALUES(source_id)',[id,projectId,stamp,patch.summary,source.id]);
     // User assertion is current, but its reception date is not a fabricated fact date.
-    await sql.execute('INSERT INTO item_fact_dates (item_id,project_id,fact_date,item_updated_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE fact_date=VALUES(fact_date),item_updated_at=VALUES(item_updated_at)',[id,projectId,'',stamp]);
+    await sql.execute('INSERT INTO item_fact_dates (item_id,project_id,fact_date,item_updated_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE fact_date=VALUES(fact_date),item_updated_at=VALUES(item_updated_at)',[id,projectId,patch.fact_date||before?.previous_fact_date||'',stamp]);
     changes.push({id,title:before?.title||patch.title,before,after:patch,applied_at:stamp});
   }
   let presentation=null;
@@ -71,8 +82,8 @@ export async function processTopicConversation(source){
     const snapshot=await loadTopicConversation(source.project_id,source.target_node_id);
     const [[presentation]]=await db().execute('SELECT style,updated_at FROM topic_presentation WHERE node_id=? AND project_id=?',[source.target_node_id,source.project_id]);snapshot.presentation=presentation||null;
     const [previous]=await db().execute("SELECT s.body,m.question,m.message,m.state FROM topic_messages m JOIN sources s ON s.id=m.source_id WHERE m.project_id=? AND m.node_id=? AND s.author_id=? AND m.source_id<>? AND m.state IN ('clarify','applied','unchanged') ORDER BY m.created_at DESC LIMIT 3",[source.project_id,source.target_node_id,source.author_id,source.id]);
-    const context=selectProjectContext(await loadProjectContext(source.project_id),source.body,8000);
-    const payload={message:source.body,topic:snapshot.topic,nodes:snapshot.nodes,items:snapshot.items.map(({id,node_id,title,summary,consolidated_text,location,discipline,supplier,responsible,status,due_date,attention})=>({id,node_id,title,summary,consolidated_text,location,discipline,supplier,responsible,status,due_date,attention:Boolean(attention)})),previous:previous.reverse(),context};
+    const context=selectProjectContext(await loadProjectContext(source.project_id),[snapshot.topic.path,source.body].join("\n"),8000);
+    const payload={message:source.body,topic:snapshot.topic,nodes:snapshot.nodes,items:snapshot.items.map(({id,node_id,title,summary,consolidated_text,previous_fact_date,location,discipline,supplier,responsible,status,due_date,attention})=>({id,node_id,title,summary,consolidated_text,previous_fact_date,location,discipline,supplier,responsible,status,due_date,attention:Boolean(attention)})),previous:previous.reverse(),context};
     const plan=Buffer.byteLength(JSON.stringify(payload))>180000?{intent:'clarify',confidence:1,message:'Este tópico reúne muitas informações.',question:'Pode enviar o pedido no subtópico correspondente para limitar a revisão?',style:'unchanged',patches:[]}:await interpretTopicMessage(payload);
     const sql=await db().getConnection();let applied;
     try{await sql.beginTransaction();applied=await applyTopicPlan(sql,source,snapshot,plan);await sql.commit();}catch(error){await sql.rollback();throw error;}finally{sql.release();}

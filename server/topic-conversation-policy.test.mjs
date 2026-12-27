@@ -33,3 +33,36 @@ test('reorganizing applies once to the entire branch, including undo to inherite
  assert.equal(presentationChangedSince('child',nodes,prefs,'2026-11-29T12:00:00Z'),false);
  assert.equal(presentationChangedSince('elsewhere',nodes,prefs,''),false);
 });
+
+test('duplicate and ambiguous additions pause the whole update within one branch',()=>{
+ const existing={...items[0],title:'Cubículo QD-17',location:'Aurora'};
+ const add={...patch,item_id:'',title:'Painel QD17',location:'Aurora'};
+ const result=validateTopicPlan({...plan,patches:[patch,add]},[existing],nodes);
+ assert.equal(result.intent,'clarify');
+ assert.deepEqual(result.patches,[]);
+ for(const unique of [{title:'Painel QD18'},{location:'Horizonte'},{node_id:'root'}]){
+   assert.equal(validateTopicPlan({...plan,patches:[{...add,...unique}]},[existing],nodes).patches.length,1);
+ }
+ assert.equal(validateTopicPlan({...plan,patches:[add,add]},[],nodes).intent,'clarify');
+});
+
+test('dated updates require evidence and preserve unspecified fields',()=>{
+ const existing={...items[0],responsible:'Equipe Alfa',previous_fact_date:'2026-06-20'};
+ const update={...patch,clear_fields:[],fact_date:'2026-06-21',date_evidence:'21/06/2026'};
+ const validate=(p,message)=>validateTopicPlan({...plan,patches:[p]},[existing],nodes,message);
+ assert.equal(validate(update,'Sem data').intent,'clarify');
+ assert.equal(validate({...update,fact_date:'2026-06-01',date_evidence:'01/06/2026'},'Em 01/06/2026').intent,'clarify');
+ const result=validate(update,'Em 21/06/2026, entregue.').patches[0];
+ assert.equal(result.fact_date,'2026-06-21');
+ assert.equal(result.responsible,'Equipe Alfa');
+ assert.equal(validate({...update,clear_fields:['responsible']},'21/06/2026, retire o responsável.').patches[0].responsible,'');
+});
+
+test('an explicit ID cannot silently replace another equipment code or erase omitted fields',()=>{
+ const existing={...items[0],title:'Cubículo QD-17',supplier:'Fabricante Alfa',attention:true};
+ const update=title=>validateTopicPlan({...plan,patches:[{...patch,title}]},[existing],nodes);
+ assert.equal(update('Painel QD18').intent,'clarify');
+ const [same]=update('Painel QD 17').patches;
+ assert.equal(same.supplier,existing.supplier);
+ assert.equal(same.attention,true);
+});

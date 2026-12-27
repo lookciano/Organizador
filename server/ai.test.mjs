@@ -1007,3 +1007,41 @@ test('empty bullets cannot hide missing coverage, including on the first synthes
   await assert.rejects(summarizeTopicHistory({projectName:'Teste',topicPath:'Cubículos > Pau Ferro',items:[{id:'item',title:'Cubículo',summary:'Dados salvos.',updated_at:'2026-11-29'}],updates:[]}),{code:'SUMMARY_COVERAGE_MISSING'});
  });
 });
+
+test('mensagem curta recebe o caminho da caixa sem ampliar o ramo editável', async () => {
+  const { loadTopicConversation } = await import('./topic-conversation.mjs');
+  const tree = [
+    { id:'a', parent_id:null, title:'SE Aurora' },
+    { id:'b', parent_id:null, title:'SE Horizonte' },
+    { id:'c', parent_id:'a', title:'Suprimentos' },
+    { id:'d', parent_id:'c', title:'Cubículos' },
+    { id:'e', parent_id:'b', title:'Cubículos' },
+    { id:'f', parent_id:'d', title:'Lote 1' },
+  ];
+  const database = { execute: async sql => [sql.includes('FROM structure_nodes') ? tree : []] };
+  for (const [id, path, allowed] of [
+    ['d','SE Aurora > Suprimentos > Cubículos',['d','f']],
+    ['e','SE Horizonte > Cubículos',['e']],
+  ]) {
+    const snapshot = await loadTopicConversation('project',id,database);
+    await mockAnalysis({intent:'clarify'}, async request => {
+      await interpretTopicMessage({...snapshot,message:'Chegaram hoje.',previous:[],context:''});
+      const payload = JSON.parse(request().input[1].content[0].text);
+      assert.equal(payload.topic.path,path);
+      assert.deepEqual(payload.nodes.map(node=>node.id),allowed);
+      assert.equal(payload.current_user_message,'Chegaram hoje.');
+      assert.match(request().input[0].content,/topic\.path/);
+    });
+  }
+});
+
+test('extração usa a caixa para localizar candidatos mesmo sem repetir o equipamento', async () => {
+  const existingItems = [{id:'item-1',node_id:'cub',title:'Cubículos',location:'',discipline:'',supplier:''}];
+  await mockAnalysis({items:[]}, async request => {
+    await extractItems({source:{projectName:'Teste',title:'Registro',body:'Chegaram hoje.'},
+      nodes:nodes.slice(0,2),preferredNodeId:'cub',existingItems});
+    const text = request().input[1].content[0].text;
+    assert.match(text,/cub \| Equipamentos > Cubículos/);
+    assert.match(text,/"id":"item-1"/);
+  });
+});

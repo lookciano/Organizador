@@ -27,3 +27,12 @@ test('legacy records and manually edited chronology require confirmation',()=>{
  assert.equal(observationDecision(old,{...entry,summary:'Falta entregar.',factDate:'2026-11-01'}).decision,'review');
  assert.equal(observationDecision(old,{...entry,summary:'Mudou.',factDate:'2026-11-01'},{...chronology,item_updated_at:'old-version'}).decision,'review');
 });
+
+test('candidate ranking recognizes equipment codes, alternate names and responsible teams',()=>{
+  const target={...old,title:'Cubículos',summary:'Painel QD-17 em inspeção',responsible:'Equipe Alfa'};
+  const other={...target,id:'a',summary:'Painel QD-18 em inspeção',responsible:'Equipe Beta'};
+  for(const phrase of ['QD17 chegou','QD 17 entregue','Alfa confirmou']){
+    assert.equal(selectItemCandidates([other,target],phrase,1)[0].id,target.id);
+  }
+  assert.equal(selectItemCandidates([{...target,summary:''}],'Painéis')[0].id,target.id);
+});
