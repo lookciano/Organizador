@@ -426,3 +426,15 @@ test('shared milestones notify only open destinations and expire after a new sou
  assert.equal(review({...origin,updated_at:'2027-01-06'},target).length,0);
  assert.equal(review(origin,{...target,updated_at:'2027-01-06'}).length,0);
 });
+
+test('relatório identifica a caixa em conflito e separa os grupos do resumo executivo',async t=>{
+ let opened;
+ const stamp=new Date().toISOString();
+ const item={node_id:'r',title:'Painel',status:'pendente',id:'i',summary:'Em análise.',updated_at:stamp,report_station:{warning:'Conferir local · Pilões II',names:[]}};
+ await mount(t,async()=>reply({updates:[]}),LivingReportView,{project:{id:'a',name:'Teste'},nodes:[{id:'r',title:'Equipamentos',parent_id:null}],items:[item],syncedAt:stamp,topicSummaries:[],executiveSummaries:[{node_id:'r',summary:'• Ibicoara\nAguarda laudo.\n\n• Pau Ferro\nConcluído.',analysis_status:'completed',generated_at:stamp}],onOpen:async i=>{opened=i.id;}});
+ const button=document.querySelector('.station-checks button');
+ assert.match(button.textContent,/Equipamentos.*Painel.*Pilões II/);
+ await act(()=>button.click());
+ assert.equal(opened,'i');
+ assert.equal(document.querySelectorAll('.station-executive section').length,2);
+});

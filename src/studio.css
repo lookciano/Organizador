@@ -148,3 +148,13 @@ kbd{background:#f4f6f4;font:11px Inter;border:1px solid var(--line);border-radiu
 .change-line span{color:#155c48;font-weight:600}
 .assistant-plan small{display:block}
 .connections [role=alert],.assistant-plan [role=alert]{color:#9e372e}
+
+.station-checks{border:1px solid #e8d5ae;background:#fffaf0;color:#714613;padding:16px;border-radius:14px;margin:12px 0}
+.station-checks summary{cursor:pointer;font-weight:650}
+.station-checks button{display:grid;gap:5px;width:100%;text-align:left;color:inherit;background:transparent;border:0;border-top:1px solid #e8d5ae;padding:12px 0;overflow-wrap:anywhere}
+.station-checks button:hover strong{text-decoration:underline}
+.brief-row .station-warning{color:#8b4a09}
+.station-executive section{padding:12px 0;border-bottom:1px solid #dce8e3;break-inside:avoid}
+.station-executive section:last-child{border-bottom:0}
+.station-executive strong{color:#145c49}
+.station-executive section p{margin:5px 0 0}

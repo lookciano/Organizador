@@ -17,7 +17,7 @@ type User = { id: string; email: string };
 export type Project = { id: string; name: string; description: string; role: string; created_at: string };
 export type Node = { id: string; parent_id: string | null; title: string; sort_order: number; archived: number };
 type Source = { id: string; title: string; kind: string; body: string; file_name: string | null; analysis_status: string; analysis_error: string | null; topic_count?: number; review_count?: number; repeat_count?: number; author_email: string | null; created_at: string };
-export type Item = { equipment?:string; id: string; node_id: string | null; title: string; summary: string; location: string; discipline: string; supplier: string; responsible: string; status: string; due_date: string; attention: number; confidence: number; source_title: string | null; latest_update: string | null; latest_update_at: string | null; latest_update_author: string | null; update_count: number; created_at: string; updated_at: string };
+export type Item = { report_station?:{names:string[];warning:string};equipment?:string; id: string; node_id: string | null; title: string; summary: string; location: string; discipline: string; supplier: string; responsible: string; status: string; due_date: string; attention: number; confidence: number; source_title: string | null; latest_update: string | null; latest_update_at: string | null; latest_update_author: string | null; update_count: number; created_at: string; updated_at: string };
 type SourceObservation = {id:string;item_id:string;decision:string;reason:string;fact_date:string;created_at:string;title:string;summary:string;evidence:string;current_summary:string;expected_updated_at:string};
 type ReviewEntry = { item: Item; excerpts: { id: string; summary: string; evidence: string; created_at: string }[] };
 type Member = { id: string; email: string; role: string };
@@ -346,7 +346,10 @@ export function ExecutiveSummaryView({ value, onRetry }: { value?: ExecutiveSumm
   const status = value?.analysis_status === "waiting" ? "Aguardando a síntese detalhada" : value?.analysis_status === "pending" ? "Na fila para atualizar" : value?.analysis_status === "processing" ? "Preparando resumo" : "";
   return <div className="live-executive-summary">
     <div className="live-synthesis-heading"><span className="summary-title"><strong>RESUMO EXECUTIVO · POR SUBESTAÇÃO</strong>{value?.summary && <CopyTextButton label="Copiar resumo executivo" text={value.summary} />}</span><small>{updating ? `${status}${value?.generated_at ? ` · versão anterior: ${dateTime(value.generated_at)}` : ""}` : value?.generated_at ? `Atualizado em ${dateTime(value.generated_at)}` : ""}</small></div>
-    {value?.summary ? <p>{value.summary}</p> : <p className="live-executive-placeholder">{unavailable ? "Resumo executivo indisponível." : "O resumo aparecerá após a síntese desta seção."}</p>}
+    {value?.summary ? value.summary.startsWith("• ")?<div className="station-executive">{value.summary.split(/(?:^|\n)• /).filter(Boolean).map((part,index)=>{
+      const [heading,...body]=part.trim().split("\n");
+      return <section key={index}><strong>{heading}</strong>{body.length>0&&<p>{body.join("\n")}</p>}</section>;
+    })}</div>:<p>{value.summary}</p> : <p className="live-executive-placeholder">{unavailable ? "Resumo executivo indisponível." : "O resumo aparecerá após a síntese desta seção."}</p>}
     {unavailable && <div className="live-synthesis-error"><span>Não foi possível atualizar o resumo executivo.</span><button disabled={busy} onClick={async () => { setBusy(true); setError(""); try { await onRetry(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Falha ao tentar novamente"); } finally { setBusy(false); } }}>{busy ? "Tentando..." : "Tentar novamente"}</button>{error && <span role="alert">{error}</span>}</div>}
   </div>;
 }
@@ -408,7 +411,8 @@ function TopicBrief({ items, open }: { items: Item[]; open: (item: Item) => void
     <div><button onClick={() => open(item)}>{item.title}</button> <Status item={item} />
       {!!item.attention && <span className="live-attention">Ponto de atenção</span>}</div>
     <p>{briefText(item.summary || item.latest_update || "", 32)}</p>
-    <small>{[item.location, item.responsible, item.due_date && "Prazo " + date(item.due_date+"T12:00:00"), "Atualizado em " + date(item.updated_at)].filter(Boolean).join(" · ")}</small>
+    {item.report_station?.warning&&<small className="station-warning">{item.report_station.warning}</small>}
+    <small>{[item.report_station?.names.join(" / ")||(!item.report_station?.warning&&item.location), item.responsible, item.due_date && "Prazo " + date(item.due_date+"T12:00:00"), "Atualizado em " + date(item.updated_at)].filter(Boolean).join(" · ")}</small>
   </div>;
   const more = ordered.slice(visible.length);
   return <>{visible.map(row)}{more.length > 0 && <details className="brief-details">
@@ -509,6 +513,8 @@ export function LivingReportView({ project, items, nodes, topicSummaries, execut
     itemsByNode.set(item.node_id, group);
   }
   const options = categoryOptions(nodes);
+  const stationChecks=items.filter(i=>i.node_id&&activeIds.has(i.node_id)&&i.report_station?.warning);
+  const stationPaths=new Map(options.map(p=>[p.id,p.label]));
   const summaryByNode = new Map(topicSummaries.map((summary) => [summary.node_id, summary]));
   const executiveByNode = new Map(executiveSummaries.map((summary) => [summary.node_id, summary]));
   const roots = childrenByParent.get(null) || [];
@@ -605,6 +611,13 @@ export function LivingReportView({ project, items, nodes, topicSummaries, execut
     <header className="living-header"><div><div className="eyebrow">RELATÓRIO VIVO · {full ? "LEITURA COMPLETA" : "VISÃO CONCISA"}</div><h1>{project.name}</h1><p>{project.description || "Acompanhe todos os tópicos do projeto, as pendências e o que mudou em cada assunto."}</p><small>Sincronizado em {dateTime(syncedAt)} · Atualização automática</small>{queuedSummaries + processingSummaries > 0 && <div className="report-summary-progress">Sínteses: {completedSummaries} concluídas · {processingSummaries} em análise · {queuedSummaries} na fila. O relatório anterior permanece disponível durante a atualização.</div>}</div><div className="living-header-actions"><button className="button secondary" disabled={refreshing} onClick={async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } }}>{refreshing ? "Atualizando..." : "↻ Atualizar agora"}</button><button className="button secondary" onClick={() => printReport("Relatório Vivo - " + project.name)}>Imprimir / PDF ↗</button></div></header>
     <div className="living-summary"><span><strong>{items.length}</strong> assuntos registrados</span><span><strong>{openCount}</strong> em acompanhamento</span><span className={overdueCount ? "urgent" : ""}><strong>{overdueCount}</strong> atrasados</span><span className={attentionCount ? "urgent" : ""}><strong>{attentionCount}</strong> pontos de atenção</span>{unclassified.length > 0 && <a href="#topico-sem-categoria" className="category-summary"><strong>{unclassified.length}</strong> aguardando tópico</a>}<span><strong>{emptyLeafCount}</strong> tópicos sem registro</span></div>
     {historyError && <p className="report-history-error">O histórico anterior não carregou. Atualize a página para tentar novamente.</p>}
+    {!!stationChecks.length&&<details className="station-checks">
+      <summary>Conferir subestações e frentes ({stationChecks.length})</summary>
+      <p>Confira o caminho e o local informado antes de usar estes assuntos em decisões.</p>
+      {stationChecks.map(i=><button type="button" key={i.id} onClick={()=>void onOpen(i)}>
+        <small>{stationPaths.get(i.node_id!)}</small><strong>{i.title}</strong><span>{i.report_station!.warning}</span>
+      </button>)}
+    </details>}
     <FollowUpPanel links={links} items={items} options={options} onOpen={onOpen} />
     <section className="brief-overview" aria-label="Visão executiva">
       <h2>Visão executiva</h2>

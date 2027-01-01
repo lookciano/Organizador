@@ -4,7 +4,7 @@ import { summarizeExecutive } from './ai.mjs';
 import { buildStationRegistry } from './stations.mjs';
 
 const hasModelKey = () => Boolean(process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY);
-const sourceHash = (summary) => createHash('sha256').update(`executive-v3\n${summary}`).digest('hex');
+const sourceHash = (summary) => createHash('sha256').update(`executive-v4\n${summary}`).digest('hex');
 // Mesma lógica da síntese por tópico: a espera é do provedor, não do processo.
 const MAX_CONCURRENT_EXECUTIVE = (() => {
   const configured = Number(process.env.EXECUTIVE_CONCURRENCY);

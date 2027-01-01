@@ -1,3 +1,5 @@
+import { reportStation } from './report-stations.mjs';
+import { buildStationRegistry } from './stations.mjs';
 import { registerAssistant } from './assistant.mjs';
 import { connect, transaction } from './connections.mjs';
 import { recoverIncompleteTopicSummaries } from './summary-recovery.mjs';
@@ -14,7 +16,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { db, createProject, initializeDatabase } from './db.mjs';
-import { analyzeProjectMatrix, classifyNode, extractItems } from './ai.mjs';
+import { analyzeProjectMatrix, classifyNode, extractItems, structurePaths } from './ai.mjs';
 import { extractFileText, MAX_SOURCE_TEXT } from './file-text.mjs';
 import { prepareTopicSummaries, refreshTopicSummariesForProject, retryTopicSummary } from './topic-summaries.mjs';
 import { prepareExecutiveSummaries, retryExecutiveSummary, resumeExecutiveSummaries } from './executive-summaries.mjs';
@@ -181,7 +183,17 @@ app.get('/api/state', requireUser, run(async (req, res) => {
     db().execute('SELECT origin_id,target_id,kind,shared_at,shared_version,snapshot FROM item_links WHERE project_id=?',[projectId])
   ]);
   const byItem=new Map(equipment.map(row=>[row.item_id,row.equipment]));
-  for(const item of items)if(byItem.has(item.id))item.equipment=byItem.get(item.id);
+  const activeNodes=nodes.filter(n=>!n.archived);
+  const registry=buildStationRegistry(activeNodes);
+  const paths=new Map(structurePaths(activeNodes).map(n=>[n.id,n.path]));
+  const scopes=new Map();
+  for(const item of items){
+    if(byItem.has(item.id))item.equipment=byItem.get(item.id);
+    if(!paths.has(item.node_id))continue;
+    const key=JSON.stringify([item.node_id,item.location]);
+    if(!scopes.has(key))scopes.set(key,reportStation({node_path:paths.get(item.node_id),location:item.location},registry));
+    item.report_station=scopes.get(key);
+  }
   for(const edge of links)if(edge.snapshot)edge.snapshot=JSON.parse(edge.snapshot);
   res.json({ user: req.user, projects, project, nodes, sources, items, links, members, invitations, contextEntries, topicSummaries, executiveSummaries });
 }));

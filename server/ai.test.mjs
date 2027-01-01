@@ -1045,3 +1045,32 @@ test('extração usa a caixa para localizar candidatos mesmo sem repetir o equip
     assert.match(text,/"id":"item-1"/);
   });
 });
+
+test('o caminho da caixa localiza o assunto mesmo sem campo de local e sem sugestão da IA',async()=>{
+ const item={id:'x',title:'Cubículo QD17',node_path:'Equipamentos > Cubículos > Ceará-Mirim',location:'',status:'pendente',updated_at:'2026-09-10T12:00:00Z'};
+ await mockAnalysis({bullets:[{item_id:'x',text:'Aguarda laudo.',locations:[]}]},async request=>{
+  const output=await summarizeTopicHistory({projectName:'Teste',topicPath:'Equipamentos',items:[item],updates:[],stationRegistry:buildStationRegistry(),isMainSection:true});
+  assert.match(request().input[1].content[0].text,/"locais":\["Ceará Mirim II"\]/);
+  assert.match(output.summary,/• Subestação Ceará Mirim II/);
+  assert.doesNotMatch(output.summary,/Informações gerais/);
+ });
+});
+
+test('conflito entre cadastro e caminho não se transforma em fato de uma das estações',async()=>{
+ const item={id:'x',title:'Cubículo',node_path:'Equipamentos > Cubículos > Pau Ferro',location:'Ibicoara',status:'pendente',updated_at:'2026-09-10T12:00:00Z'};
+ await mockAnalysis({bullets:[{item_id:'x',text:'',locations:[{name:'Ibicoara',text:'Aguarda laudo.'}]}]},async()=>{
+  const output=await summarizeTopicHistory({projectName:'Teste',topicPath:'Equipamentos',items:[item],updates:[],stationRegistry:buildStationRegistry(),isMainSection:true});
+  assert.match(output.summary,/Conferir local.*Pau Ferro.*Ibicoara/);
+  assert.match(output.summary,/Aguarda laudo/);
+  assert.doesNotMatch(output.summary,/• Subestação/);
+ });
+});
+
+test('uma frente explícita de Jussiape prevalece sobre o nome genérico e evita repetição',async()=>{
+ const item={id:'x',title:'Proteção',node_path:'SPCS > Jussiape (TAESA)',location:'Jussiape',status:'pendente',updated_at:'2026-09-10T12:00:00Z'};
+ await mockAnalysis({bullets:[{item_id:'x',text:'Aguarda laudo.',locations:[{name:'Jussiape',text:'Aguarda laudo.'}]}]},async()=>{
+  const output=await summarizeTopicHistory({projectName:'Teste',topicPath:'SPCS',items:[item],updates:[],stationRegistry:buildStationRegistry(),isMainSection:true});
+  assert.match(output.summary,/• Subestação Jussiape \(TAESA\)/);
+  assert.equal(output.summary.match(/Aguarda laudo/g).length,1);
+ });
+});

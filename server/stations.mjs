@@ -201,7 +201,7 @@ export function stationGlossaryBlock(registry = []) {
 function resolveStationBase(value, registry = []) {
   if (!registry.length) return '';
   const raw = normalizeStation(value);
-  if (!raw) return '';
+  if (!raw || raw.length>180) return '';
 
   // 1. Correspondência exata (inclui apelidos conhecidos).
   for (const entry of registry) if (entry.keys.has(raw)) return entry.canonical;
@@ -224,6 +224,17 @@ function resolveStationBase(value, registry = []) {
     }
   }
 
+  // Um número explícito identifica a instalação. Nunca o corrija por distância.
+  const suffix=cleaned.match(/^(.+?) (\d+|i{1,3}|iv|vi{0,3}|ix|x)$/);
+  if(suffix){
+    const number=token=>/^\d+$/.test(token)?Number(token):['','i','ii','iii','iv','v','vi','vii','viii','ix','x'].indexOf(token);
+    const matches=registry.filter(entry=>{
+      const parts=cleanTokens(entry.canonical);
+      const last=parts.pop();
+      return parts.join(' ')===suffix[1]&&number(last)===number(suffix[2]);
+    });
+    return matches.length===1?matches[0].canonical:'';
+  }
   // 3. Erro de digitação: distância pequena e um único candidato plausível.
   const scored = registry
     .map((entry) => ({ entry, best: Math.min(...[...entry.keys].map((key) => distance(raw, key))) }))
@@ -259,6 +270,8 @@ export function canonicalStation(value, registry = []) {
 export function canonicalStations(value, registry = []) {
   const text = String(value || '').replace(/\s+/g, ' ').trim();
   if (!text) return [];
+  if(/\bjussiape\b/i.test(text)&&/\bgst\b/i.test(text)&&/\btaesa\b/i.test(text)&&!/[;,]/.test(text)&&registry.length)
+    return ['Jussiape (GST)','Jussiape (TAESA)'];
   const single = canonicalStation(text, registry);
   if (single) return [single];
 

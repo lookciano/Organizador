@@ -120,3 +120,22 @@ test('menção entre parênteses também é desdobrada', () => {
   assert.deepEqual(canonicalStations('GMG — Geraforte (Jussiape e SJP)', registry), ['Jussiape', 'São João do Paraíso']);
   assert.deepEqual(canonicalStations('Jussiape e SJP', registry), ['Jussiape', 'São João do Paraíso']);
 });
+
+test('números explícitos não viram outra subestação por aproximação',()=>{
+ const registry=buildStationRegistry();
+ for(const label of ['Pilões II','SE Ourolândia I','Itabira 4','Ceará Mirim III','Capelinha 2']){
+   assert.equal(canonicalStation(label,registry),'',label);
+ }
+ assert.equal(canonicalStation('Pilões 3',registry),'Pilões III');
+ assert.equal(canonicalStation('Capelinha III',registry),'Capelinha 3');
+});
+
+test('o cruzamento de datas respeita siglas, numerais e frentes',async()=>{
+ const {mentionsStation,reportStation}=await import('./report-stations.mjs');
+ const registry=buildStationRegistry();
+ assert.ok(mentionsStation('Laudo de SJP pendente.','São João do Paraíso',registry));
+ assert.ok(!mentionsStation('Pilões II recebeu os painéis.','Pilões III',registry));
+ assert.ok(!mentionsStation('Jussiape (GST) recebeu os painéis.','Jussiape (TAESA)',registry));
+ assert.ok(reportStation({node_path:'GMG > Geraforte (Jussiape e SJP)'},registry).warning);
+ assert.ok(reportStation({node_path:'Jussiape — Acesso GST/TAESA',location:'Jussiape'},registry).warning);
+});
