@@ -134,3 +134,17 @@ kbd{background:#f4f6f4;font:11px Inter;border:1px solid var(--line);border-radiu
 .write-here .chat-link{margin:7px 0}
 .write-here .live-quick-update textarea{background:white}
 .write-here .live-quick-update textarea::placeholder{color:#617972}
+
+.connections,.assistant-plan{margin:16px 0;padding:18px;background:#fff;border:1px solid #dae5e1;border-radius:16px;overflow-wrap:anywhere;min-width:0}
+.connections h3,.assistant-plan h2{font-size:1rem;margin:0 0 12px}
+.connections details,.connections article,.change-line{padding:12px 0;border-top:1px solid #e5ece9;font-size:.88rem}
+.connections summary{cursor:pointer;color:#176450;font-weight:600}
+.connections :is(select,input),.assistant-plan select{display:block;width:100%;min-width:0;max-width:100%;margin:10px 0;padding:10px;border:1px solid #ceded9;border-radius:9px;background:#fff}
+.connections button,.assistant-plan button{margin:8px 8px 0 0;max-width:100%}
+.connections button{padding:8px 12px;color:#125c49;background:#edf7f2;border:1px solid #d1e7dd;border-radius:9px;white-space:normal;text-align:left}
+.connections button:disabled{opacity:.5}
+.change-line{display:grid;gap:6px}
+.change-line del{color:#80534d}
+.change-line span{color:#155c48;font-weight:600}
+.assistant-plan small{display:block}
+.connections [role=alert],.assistant-plan [role=alert]{color:#9e372e}

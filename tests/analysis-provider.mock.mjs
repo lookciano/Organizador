@@ -9,7 +9,12 @@ globalThis.fetch=async(url,options={})=>{
  const input=JSON.parse(body.input[1].content[0].text);
  const refs=input.chunks?.map(c=>c.number)||[];
  let output;
- if(name==='project_analysis_plan')output={tasks:/compar/i.test(input.question)?'compare':/tarefas/i.test(input.question)?'list':'none',objective:input.question,needs_tasks:/compar|tarefas cadastradas/i.test(input.question),history:/histórico detalhado/i.test(input.question),originals:/documentos originais/i.test(input.question)};
+ if(name==='topic_conversation'){
+  const i=input.items[0];
+  if(input.items.length!==1||input.topic.path!=='Equipamentos'||i.id!=='delivery')throw Error('unscoped update');
+  output={intent:'correct',confidence:1,message:'Atualizado',question:'',style:'unchanged',patches:[{item_id:i.id,node_id:i.node_id,title:i.title,summary:'Recebido hoje.',status:i.status,attention:false,discipline:'',location:'',responsible:'',supplier:'',due_date:i.due_date}]};
+ }
+ else if(name==='project_analysis_plan')output={tasks:/compar/i.test(input.question)?'compare':/tarefas/i.test(input.question)?'list':'none',objective:input.question,needs_tasks:/compar|tarefas cadastradas/i.test(input.question),history:/histórico detalhado/i.test(input.question),originals:/documentos originais/i.test(input.question)};
  else if(name==='project_analysis_review'){
   if(process.env.TEST_DIRECT_REPORT==='1')throw new Error('Direct report unexpectedly split into reviews');
   if(input.chunks.some(c=>c.kind==='sintese')&&!input.support.some(f=>/Contexto sintético|Teste contexto a/.test(f.text)))throw new Error('Summary review missing context');

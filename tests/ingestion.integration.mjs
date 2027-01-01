@@ -34,7 +34,7 @@ test('TiDB: additive migration, preserved accounts and safe ingestion', {skip:!t
  const {initializeDatabase,db}=await import('../server/db.mjs');t.after(()=>db().end());
  await t.test('migration is repeatable and preserves every existing row including password hashes',async()=>{
   await initializeDatabase();await initializeDatabase();assert.deepEqual(await snapshot(),before);
-  const [after]=await sql.query('SHOW TABLES');assert.deepEqual(after.map(r=>Object.values(r)[0]).filter(n=>!names.includes(n)).sort(),['item_fact_dates','item_memory_boundaries','source_observations','topic_messages','topic_presentation']);
+  const [after]=await sql.query('SHOW TABLES');assert.deepEqual(after.map(r=>Object.values(r)[0]).filter(n=>!names.includes(n)).sort(),['equipment_items','item_fact_dates','item_links','item_memory_boundaries','source_observations','topic_messages','topic_presentation']);
  });
  const base={existingItemId:'',nodeId:'node',title:'Reator de Ourolândia',summary:'Entrega confirmada.',location:'Ourolândia',discipline:'Elétrica',supplier:'ABC',responsible:'Maria',status:'concluido',dueDate:'',attention:false,confidence:0.98,evidence:'Em 19/11/2026 o reator foi entregue.',relation:'new',factDate:'2026-11-19'};
  const source=async id=>{await sql.execute('INSERT INTO sources (id,project_id,author_id,title,kind,body,analysis_status,created_at) VALUES (?,?,?,?,?,?,?,?)',[id,'project','owner',id,'text','Fonte sintética','pending',stamp]);return {id,author_id:'owner'};};

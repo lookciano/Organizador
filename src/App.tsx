@@ -1,3 +1,5 @@
+import { Connections, type Link } from "./Connections";
+import { intent, useAssistant, type MeetingChanges } from "./Assistant";
 import { ProjectTree, ProjectHome, TopicSpace, MemoryDialog } from "./Studio";
 import { LayoutDashboard, BookOpen, Sparkles, ListChecks, Inbox, Settings2, Network, Users, Files, FileText, Library, Layers, Menu, X, Search, Plus, LogOut, PanelsTopLeft } from "lucide-react";
 import { followUp } from "./followUp";
@@ -15,7 +17,7 @@ type User = { id: string; email: string };
 export type Project = { id: string; name: string; description: string; role: string; created_at: string };
 export type Node = { id: string; parent_id: string | null; title: string; sort_order: number; archived: number };
 type Source = { id: string; title: string; kind: string; body: string; file_name: string | null; analysis_status: string; analysis_error: string | null; topic_count?: number; review_count?: number; repeat_count?: number; author_email: string | null; created_at: string };
-export type Item = { id: string; node_id: string | null; title: string; summary: string; location: string; discipline: string; supplier: string; responsible: string; status: string; due_date: string; attention: number; confidence: number; source_title: string | null; latest_update: string | null; latest_update_at: string | null; latest_update_author: string | null; update_count: number; created_at: string; updated_at: string };
+export type Item = { equipment?:string; id: string; node_id: string | null; title: string; summary: string; location: string; discipline: string; supplier: string; responsible: string; status: string; due_date: string; attention: number; confidence: number; source_title: string | null; latest_update: string | null; latest_update_at: string | null; latest_update_author: string | null; update_count: number; created_at: string; updated_at: string };
 type SourceObservation = {id:string;item_id:string;decision:string;reason:string;fact_date:string;created_at:string;title:string;summary:string;evidence:string;current_summary:string;expected_updated_at:string};
 type ReviewEntry = { item: Item; excerpts: { id: string; summary: string; evidence: string; created_at: string }[] };
 type Member = { id: string; email: string; role: string };
@@ -26,7 +28,7 @@ type Update = { id: string; summary: string; evidence: string; previous_status: 
 type HistoryEntry = { id: string; item_id: string; summary: string; evidence: string; created_at: string; source_title: string | null; author_email: string | null };
 type TopicSummary = { node_id: string; summary: string; important_change: string; analysis_status: string; analysis_error: string | null; generated_at: string | null; progress_completed?: number; progress_total?: number };
 type ExecutiveSummary = { node_id: string; summary: string; analysis_status: string; analysis_error: string | null; generated_at: string | null };
-type State = { user: User; projects: Project[]; project?: Project; nodes?: Node[]; sources?: Source[]; items?: Item[]; members?: Member[]; invitations?: Invitation[]; contextEntries?: ContextEntry[]; topicSummaries?: TopicSummary[]; executiveSummaries?: ExecutiveSummary[] };
+type State = { links?:Link[]; user: User; projects: Project[]; project?: Project; nodes?: Node[]; sources?: Source[]; items?: Item[]; members?: Member[]; invitations?: Invitation[]; contextEntries?: ContextEntry[]; topicSummaries?: TopicSummary[]; executiveSummaries?: ExecutiveSummary[] };
 type View = "home" | "topic" | "brain" | "tasks" | "overview" | "items" | "organize" | "sources" | "context" | "structure" | "people" | "reports";
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
@@ -229,17 +231,18 @@ export default function App() {
       {notice && <div className="alert success" role="status">{notice}<button onClick={() => setNotice("")}>×</button></div>}
       {!project || showCreateProject ? <CreateProject key={showCreateProject?"new":"first"} projects={state.projects} currentProjectId={projectId} onCancel={project?()=>setShowCreateProject(false):undefined} onCreated={(id) => chooseProject(id)} setBusy={setBusy} busy={busy} setError={setError} /> : project.id!==projectId ? <p role="status">Abrindo projeto…</p> : <div className="content" key={project.id}>
         {view==="home"&&<ProjectHome project={project} items={items} paths={paths} open={openItem} report={()=>navigate("overview")} search={()=>setMemory("")} go={go}>
-          <FollowUpPanel items={items} options={paths} onOpen={openItem}/>
+          <FollowUpPanel links={state.links} items={items} options={paths} onOpen={openItem}/>
         </ProjectHome>}
         {view==="topic"&&(focus?<TopicSpace key={focus.id} node={focus} nodes={nodes} path={paths.find(p=>p.id===focus.id)?.label||focus.title} items={items} open={openItem} search={setMemory} go={go}
+          connections={item=><Connections key={projectId+item.id} item={item} items={items} paths={paths} links={state.links||[]} save={async body=>{await post("/api/projects/"+projectId+"/connections",body);await refresh(projectId);}}/>}
           synthesis={focusedSummary&&<details className="brief-details"><summary>Ver síntese do tópico</summary>
             <TopicSynthesis value={focusedSummary} isMainSection={!focus.parent_id} onRetry={async()=>{await post(`/api/projects/${project.id}/topics/${focus.id}/summary/retry`,{});await refresh(projectId);}}/>
           </details>}>
           <TopicQuickUpdate projectId={projectId} node={focus} onRefresh={()=>refresh(projectId)}/>
         </TopicSpace>:<p>Tópico indisponível. Escolha outro na estrutura.</p>)}
-        {view === "brain" && project.id === projectId && <SecondBrainView key={projectId} projectId={projectId} onOpenSource={(source) => { const item = items.find(i => i.id === source.item_id); if(item) void openItem(item); else setView(source.kind === "estrutura" ? "structure" : source.kind === "tarefa" ? "tasks" : source.node_id ? "overview" : source.kind === "contexto" ? "context" : source.kind === "fonte" ? "sources" : "items"); }} />}
+        {view === "brain" && project.id === projectId && <SecondBrainView key={projectId} items={items} paths={paths} onRefresh={()=>refresh(projectId)} projectId={projectId} onOpenSource={(source) => { const item = items.find(i => i.id === source.item_id); if(item) void openItem(item); else setView(source.kind === "estrutura" ? "structure" : source.kind === "tarefa" ? "tasks" : source.node_id ? "overview" : source.kind === "contexto" ? "context" : source.kind === "fonte" ? "sources" : "items"); }} />}
         {view === "tasks" && project.id === projectId && <TasksView key={projectId} projectId={projectId} owner={project.role === "owner"} />}
-        {view === "overview" && <LivingReportView project={project} items={items} nodes={nodes} topicSummaries={state.topicSummaries || []} executiveSummaries={state.executiveSummaries || []} syncedAt={syncedAt} onRefresh={() => refresh(projectId)} onOpen={openItem} onCompose={() => { setView("sources"); setComposerFocus((value) => value + 1); }} />}
+        {view === "overview" && <LivingReportView links={state.links} project={project} items={items} nodes={nodes} topicSummaries={state.topicSummaries || []} executiveSummaries={state.executiveSummaries || []} syncedAt={syncedAt} onRefresh={() => refresh(projectId)} onOpen={openItem} onCompose={() => { setView("sources"); setComposerFocus((value) => value + 1); }} />}
         {view === "items" && <ItemsView items={items} nodes={nodes} onOpen={openItem} onManual={() => setShowManual(true)} />}
         {view === "organize" && <OrganizeView projectId={projectId} items={items} nodes={nodes} sources={sources} sourceId={reviewSourceId} onSourceChange={setReviewSourceId} onDirtyChange={setReviewDirty} onRefresh={after} onOpen={openItem} setError={setError} />}
         {view === "sources" && <SourcesView sources={sources} projectId={projectId} onRefresh={after} onReview={(id) => { setReviewSourceId(id); setView("organize"); }} setError={setError} focusSignal={composerFocus} target={sourceFocus} />}
@@ -414,13 +417,14 @@ function TopicBrief({ items, open }: { items: Item[]; open: (item: Item) => void
   </details>}</>;
 }
 
-function FollowUpPanel({items, options, onOpen}: {
+function FollowUpPanel({items, options, onOpen,links}: {
+  links?:Link[];
   items: Item[];
   options: {id: string; label: string}[];
   onOpen: (item: Item) => Promise<void>;
 }) {
   const paths = new Map(options.map(node => [node.id, node.label]));
-  const alerts = followUp(items.filter(item => !item.node_id || paths.has(item.node_id)));
+  const alerts = followUp(items.filter(item => !item.node_id || paths.has(item.node_id)),new Date(),links);
   if (!alerts.length) return null;
   const link = (item: Item) => <button key={item.id} type="button" onClick={() => void onOpen(item)}>
     <small>{item.node_id ? paths.get(item.node_id) : "Sem categoria"}</small>
@@ -442,7 +446,8 @@ function FollowUpPanel({items, options, onOpen}: {
   </section>;
 }
 
-export function LivingReportView({ project, items, nodes, topicSummaries, executiveSummaries, syncedAt, onRefresh, onOpen, onCompose }: {
+export function LivingReportView({ project, items, nodes, topicSummaries, executiveSummaries, syncedAt, onRefresh, onOpen, onCompose,links }: {
+  links?:Link[];
   project: Project;
   items: Item[];
   nodes: Node[];
@@ -600,7 +605,7 @@ export function LivingReportView({ project, items, nodes, topicSummaries, execut
     <header className="living-header"><div><div className="eyebrow">RELATÓRIO VIVO · {full ? "LEITURA COMPLETA" : "VISÃO CONCISA"}</div><h1>{project.name}</h1><p>{project.description || "Acompanhe todos os tópicos do projeto, as pendências e o que mudou em cada assunto."}</p><small>Sincronizado em {dateTime(syncedAt)} · Atualização automática</small>{queuedSummaries + processingSummaries > 0 && <div className="report-summary-progress">Sínteses: {completedSummaries} concluídas · {processingSummaries} em análise · {queuedSummaries} na fila. O relatório anterior permanece disponível durante a atualização.</div>}</div><div className="living-header-actions"><button className="button secondary" disabled={refreshing} onClick={async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } }}>{refreshing ? "Atualizando..." : "↻ Atualizar agora"}</button><button className="button secondary" onClick={() => printReport("Relatório Vivo - " + project.name)}>Imprimir / PDF ↗</button></div></header>
     <div className="living-summary"><span><strong>{items.length}</strong> assuntos registrados</span><span><strong>{openCount}</strong> em acompanhamento</span><span className={overdueCount ? "urgent" : ""}><strong>{overdueCount}</strong> atrasados</span><span className={attentionCount ? "urgent" : ""}><strong>{attentionCount}</strong> pontos de atenção</span>{unclassified.length > 0 && <a href="#topico-sem-categoria" className="category-summary"><strong>{unclassified.length}</strong> aguardando tópico</a>}<span><strong>{emptyLeafCount}</strong> tópicos sem registro</span></div>
     {historyError && <p className="report-history-error">O histórico anterior não carregou. Atualize a página para tentar novamente.</p>}
-    <FollowUpPanel items={items} options={options} onOpen={onOpen} />
+    <FollowUpPanel links={links} items={items} options={options} onOpen={onOpen} />
     <section className="brief-overview" aria-label="Visão executiva">
       <h2>Visão executiva</h2>
       {filter === "Destaques" && latestChange && <p className="brief-change">
@@ -1077,9 +1082,9 @@ function ItemDrawer({ item, nodes, updates, projectId, close, onDone, setError }
 type KnowledgeSource = { number: number; kind: string; id: string; item_id?: string; node_id?: string; title: string; text: string; created_at: string; part: number };
 type KnowledgeBlock = { type: "paragraph" | "list" | "table"; title: string; text: string; items: string[]; columns: string[]; rows: string[][]; source_numbers: number[] };
 type KnowledgeAnswer = { generatedAt?: string; coverage?: Coverage; comparisons?: Comparison[]; status: "answered" | "unavailable" | "no_evidence"; blocks?: KnowledgeBlock[]; paragraphs: { text: string; source_numbers: number[] }[]; sources: KnowledgeSource[]; warnings: string[]; message?: string };
-type KnowledgeTurn = { generatedAt: string; question: string; answer: KnowledgeAnswer };
+type KnowledgeTurn = { local?:boolean;generatedAt: string; question: string; answer: KnowledgeAnswer };
 const knowledgeText = (answer: KnowledgeAnswer, includeReferences = true) => answer.blocks?.length ? answer.blocks.map(b=>[b.title,b.text,...b.items.map(x=>`• ${x}`),...(b.columns.length ? [b.columns.join(" | "),...b.rows.map(r=>r.join(" | "))] : []),includeReferences ? `Fontes: ${b.source_numbers.map(n=>`[${n}]`).join(" ")}` : ""].filter(Boolean).join("\n")).join("\n\n") : answer.paragraphs.map(p=>p.text).join("\n\n");
-export function SecondBrainView({ projectId, onOpenSource }: { projectId: string; onOpenSource?: (source: KnowledgeSource) => void }) {
+export function SecondBrainView({ projectId, onOpenSource,items=[],paths=[],onRefresh }: { items?:Item[];paths?:{id:string;label:string}[];onRefresh?:()=>Promise<void>;projectId: string; onOpenSource?: (source: KnowledgeSource) => void }) {
   const [question,setQuestion] = useState("");
   const [turns,setTurns] = useState<KnowledgeTurn[]>([]);
   const [error,setError] = useState("");
@@ -1088,13 +1093,43 @@ export function SecondBrainView({ projectId, onOpenSource }: { projectId: string
   const [originals,setOriginals] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
   const analysis=useProjectAnalysis<KnowledgeAnswer>(projectId,(prompt,result)=>{setTurns(old=>[...old,{question:prompt,answer:result,generatedAt:result.generatedAt || new Date().toISOString()}]);setQuestion(old=>old.trim()===prompt?"":old);});
-  const busy=asking || (deep && (analysis.busy || analysis.pending));
+  const assistant=useAssistant(projectId,items,paths,post,async()=>{setQuestion("");await onRefresh?.();});
+  const busy=assistant.working || assistant.pending || asking || (deep && (analysis.busy || analysis.pending));
   const ask = async (event: React.FormEvent) => {
     event.preventDefault();if(busy)return;setError("");
     const prompt=question.trim();
     if(prompt.length<3){setError("Escreva uma instrução com pelo menos três caracteres.");return;}
+    const route=intent(prompt);
+    if(route==="write"){assistant.begin(prompt);return;}
+    if(!deep&&!originals&&(route==="late"||route==="changes")){
+      setAsking(true);
+      try{
+        const answer:KnowledgeAnswer={status:"answered",sources:[],paragraphs:[],warnings:[]};
+        const add=(id:string,title:string,text:string,created_at:string)=>{
+          const number=answer.sources.length+1;
+          answer.sources.push({number,kind:route==="late"?"assunto":"historico",id,item_id:id,title,text,created_at,part:1});
+          answer.paragraphs.push({text:title+" · "+text,source_numbers:[number]});
+        };
+        const tree=new Map(paths.map(p=>[p.id,p.label]));
+        if(route==="late"){
+          const equipmentOnly=/equipamentos/i.test(prompt);
+          const late=items.filter(i=>i.node_id&&tree.has(i.node_id)&&openItem(i)&&isOverdue(i)
+            &&(!equipmentOnly||i.equipment||/\b[a-z]{2,5}[-_]?\d+|transformador|trafo|equipamento|disjuntor|reator|painel|painéis|cub[ií]culo|seccionadora|bomba|gerador|inversor|capacitor|rel[eé]s?\b|motor/i.test(i.title+" "+tree.get(i.node_id)))).sort((a,b)=>a.due_date.localeCompare(b.due_date));
+          answer.message=late.length+" assunto(s) em aberto com prazo vencido.";
+          if(equipmentOnly)answer.warnings.push("Inclui equipamentos identificados e candidatos pelo título ou caminho da estrutura. Confira cada etapa.");
+          for(const i of late)add(i.id,i.equipment?i.equipment+" · "+i.title:i.title,[tree.get(i.node_id!),date(i.due_date+"T12:00:00"),i.responsible].filter(Boolean).join(" · "),i.updated_at);
+        }else{
+          const result=await api<MeetingChanges>("/api/projects/"+projectId+"/assistant/changes");
+          answer.message=result.meeting?"Desde o registro de "+result.meeting.title+" em "+dateTime(result.meeting.created_at)+" · "+(result.limited?"50 alterações mais recentes":result.rows.length+" alterações"):"Não encontrei um registro com reunião no título. Informe a data em uma nova pergunta.";
+          for(const row of result.rows)add(row.id,row.title,dateTime(row.created_at)+" · "+row.summary,row.created_at);
+        }
+        answer.paragraphs.unshift({text:answer.message||"",source_numbers:[]});delete answer.message;
+        setTurns(old=>[...old,{question:prompt,answer,local:true,generatedAt:new Date().toISOString()}]);setQuestion("");
+      }catch(e){setError((e as Error).message);}finally{setAsking(false);}
+      return;
+    }
     let chars=0;
-    const history=turns.filter(t=>t.answer.status==='answered').slice(-4).map(t=>({question:t.question,answer:knowledgeText(t.answer,false).slice(0,3000)})).reverse().filter(t=>{chars+=t.question.length+t.answer.length;return chars<=8000;}).reverse();
+    const history=turns.filter(t=>!t.local&&t.answer.status==='answered').slice(-4).map(t=>({question:t.question,answer:knowledgeText(t.answer,false).slice(0,3000)})).reverse().filter(t=>{chars+=t.question.length+t.answer.length;return chars<=8000;}).reverse();
     if(deep || originals){await analysis.start({question:prompt,history,originals});return;}
     setAsking(true);
     try {
@@ -1104,9 +1139,9 @@ export function SecondBrainView({ projectId, onOpenSource }: { projectId: string
     finally{setAsking(false);}
   };
   const kindName: Record<string,string> = {assunto:"Assunto",historico:"Histórico",fonte:"Documento ou registro",contexto:"Contexto",sintese:"Síntese do Relatório vivo",resumo:"Resumo executivo",estrutura:"Estrutura do projeto",projeto:"Projeto",tarefa:"Tarefa da sala"};
-  const prompts=["Quais ações e responsáveis aparecem nas sínteses do Relatório vivo?","Resuma as principais pendências do projeto.","Me fale tudo sobre o cubículo de Ceará-Mirim."];
+  const prompts=["O transformador chegou hoje.","Corrija o prazo para sexta-feira.","Quais equipamentos estão atrasados?","O que mudou desde a última reunião?","Prepare um resumo para a diretoria.","Quais ações e responsáveis aparecem nas sínteses do Relatório vivo?","Resuma as principais pendências do projeto.","Me fale tudo sobre o cubículo de Ceará-Mirim."];
   return <div className="knowledge-view conversation-view">
-    <header className="knowledge-heading"><div><span className="eyebrow">SEGUNDO CÉREBRO</span><h1>Converse com o projeto</h1><p>Pergunte, peça relatórios ou organize ações a partir das sínteses e dos resumos salvos no Relatório vivo. Continue a conversa para ajustar a resposta.</p></div><button className="button secondary" disabled={busy || !turns.length} onClick={()=>{setTurns([]);setQuestion("");setError("");composer.current?.focus();}}>Nova conversa</button></header>
+    <header className="knowledge-heading"><div><span className="eyebrow">SEGUNDO CÉREBRO</span><h1>Converse com o projeto</h1><p>Pergunte sobre o projeto, peça um relatório ou atualize um assunto. Confira a área e as mudanças antes de confirmar.</p></div><button className="button secondary" disabled={busy} onClick={()=>{assistant.reset();setTurns([]);setQuestion("");setError("");composer.current?.focus();}}>Nova conversa</button></header>
     {!turns.length && !busy && <section className="panel knowledge-welcome"><h2>O que vamos organizar?</h2><p>Escreva o que precisa e como quer receber a resposta. Depois, você pode pedir ajustes na mesma conversa.</p><div className="knowledge-suggestions">{prompts.map(p=><button key={p} onClick={()=>{setQuestion(p);composer.current?.focus();}}>{p}</button>)}</div></section>}
     <div className="knowledge-conversation" aria-label="Conversa com o projeto">
       {turns.map(({question:prompt,answer,generatedAt},turnIndex)=>{
@@ -1143,8 +1178,9 @@ export function SecondBrainView({ projectId, onOpenSource }: { projectId: string
       {asking && <p role="status">Consultando o Relatório vivo…</p>}
       {analysis.loading && <p role="status">Preparando a consulta…</p>}
     </div>
-    <section className="panel knowledge-question knowledge-composer">
-      <form onSubmit={ask}><label htmlFor="knowledge-question">{turns.length?"Continue a conversa":"O que você quer fazer?"}</label><textarea ref={composer} id="knowledge-question" maxLength={4000} rows={3} value={question} onChange={e=>setQuestion(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}} placeholder={turns.length?"Agora organize por responsável e destaque o que está sem prazo…":"Ex.: crie uma tabela de tarefas com base nas sínteses, com responsáveis e prazos."} disabled={busy}/><label className="check-row analysis-originals"><input type="checkbox" checked={deep} onChange={e=>{setDeep(e.target.checked);if(!e.target.checked)setOriginals(false);}} disabled={asking || analysis.busy}/>Análise detalhada de todo o Relatório vivo ou comparação com tarefas da sala</label>{deep && <label className="check-row analysis-originals"><input type="checkbox" checked={originals} onChange={e=>setOriginals(e.target.checked)} disabled={busy}/>Incluir também os documentos originais nesta análise</label>}<div className="knowledge-send"><small>Enter envia · Shift+Enter quebra linha. Tarefas propostas exigem revisão.</small><button className="button primary" disabled={busy} type="submit">{analysis.job?.state==='paused'?"Análise pausada":busy?"Preparando resposta…":"Enviar mensagem"}</button></div></form>
+    {assistant.panel}
+    <section hidden={assistant.pending} className="panel knowledge-question knowledge-composer">
+      <form onSubmit={ask}><label htmlFor="knowledge-question">{turns.length?"Continue a conversa":"O que você quer fazer?"}</label><textarea ref={composer} id="knowledge-question" maxLength={4000} rows={3} value={question} onChange={e=>setQuestion(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}} placeholder={turns.length?"Agora organize por responsável e destaque o que está sem prazo…":"Ex.: crie uma tabela de tarefas com base nas sínteses, com responsáveis e prazos."} disabled={busy}/><label className="check-row analysis-originals"><input type="checkbox" checked={deep} onChange={e=>{setDeep(e.target.checked);if(!e.target.checked)setOriginals(false);}} disabled={asking || analysis.busy}/>Análise detalhada de todo o Relatório vivo ou comparação com tarefas da sala</label>{deep && <label className="check-row analysis-originals"><input type="checkbox" checked={originals} onChange={e=>setOriginals(e.target.checked)} disabled={busy}/>Incluir também os documentos originais nesta análise</label>}<div className="knowledge-send"><small>Enter envia · Shift+Enter quebra linha. Tarefas propostas exigem revisão.</small><button className="button primary" disabled={busy} type="submit">{analysis.job?.state==='paused'?"Análise pausada":assistant.pending?"Aguardando revisão":busy?"Preparando resposta…":"Enviar mensagem"}</button></div></form>
       {(error || analysis.error) && <p className="form-error" role="alert">{error || analysis.error}</p>}
       <p className="knowledge-session-note">A conversa usa trechos relevantes das sínteses e dos resumos salvos. Para percorrer todo o relatório, consultar históricos ou comparar tarefas já cadastradas, selecione a análise detalhada. A conversa considera até quatro respostas anteriores.</p>
     </section>

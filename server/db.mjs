@@ -47,6 +47,15 @@ async function prepareDatabase() {
 }
 
 const schema = [
+  `CREATE TABLE IF NOT EXISTS equipment_items (
+    project_id VARCHAR(36) NOT NULL,item_id VARCHAR(36) NOT NULL,equipment VARCHAR(210) NOT NULL,
+    PRIMARY KEY(project_id,item_id), INDEX by_equipment(project_id,equipment)
+  )`,
+  `CREATE TABLE IF NOT EXISTS item_links (
+    project_id VARCHAR(36) NOT NULL,origin_id VARCHAR(36) NOT NULL,target_id VARCHAR(36) NOT NULL,
+    kind VARCHAR(20) NOT NULL,snapshot LONGTEXT,shared_version VARCHAR(30),shared_at VARCHAR(30),shared_by VARCHAR(36),
+    PRIMARY KEY(project_id,origin_id,target_id), INDEX incoming(project_id,target_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS topic_messages (
     source_id VARCHAR(36) PRIMARY KEY, project_id VARCHAR(36) NOT NULL, node_id VARCHAR(36) NOT NULL,
     state VARCHAR(20) NOT NULL, message TEXT NOT NULL, question TEXT NOT NULL,

@@ -72,7 +72,7 @@ export function ProjectHome({project,items,paths,open,report,search,go,children}
   </div>;
 }
 
-export function TopicSpace({node,nodes,path,items,go,open,search,children,synthesis}:{synthesis?:ReactNode;node:Node;nodes:Node[];path:string;items:Item[];go:(id:string)=>void;open:Open;search:(q:string,id:string)=>void;children:ReactNode}){
+export function TopicSpace({node,nodes,path,items,go,open,search,children,synthesis,connections}:{connections?:(item:Item)=>ReactNode;synthesis?:ReactNode;node:Node;nodes:Node[];path:string;items:Item[];go:(id:string)=>void;open:Open;search:(q:string,id:string)=>void;children:ReactNode}){
   const direct=items.filter(i=>i.node_id===node.id).sort(sortItems);
   const [focus,setFocus]=useState(direct[0]?.id);
   const item=direct.find(i=>i.id===focus)||direct[0];
@@ -88,6 +88,7 @@ export function TopicSpace({node,nodes,path,items,go,open,search,children,synthe
         {item.source_title&&<p><small>Fonte · {item.source_title}</small></p>}
         <div className="studio-row"><button onClick={()=>open(item)}><BookOpen size={15}/>Histórico e edição</button><button onClick={()=>search([item.title,item.location].join(" ").trim().slice(0,500),item.id)}><Files size={15}/>Buscar relacionados</button></div>
       </article>}
+      {item&&connections?.(item)}
       {synthesis}
       <section className="write-here"><h2><Plus size={17}/> Atualizar o tópico</h2><small>{path}</small>{children}</section></div>
     </div>

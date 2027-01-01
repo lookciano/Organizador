@@ -29,7 +29,7 @@ async function mount(t, fetchMock, Component=SecondBrainView, props={}) {
     if(url.endsWith('/latest'))return reply({analysis:null});
     const response=await fetchMock(url,options);
     if(!response.ok)return response;
-    if(url.endsWith('/knowledge/ask'))return response;
+    if(url.endsWith('/knowledge/ask')||url.includes('/assistant/'))return response;
     const data=await response.json();
     if(data.state)return reply(data);
     return reply({id:JSON.parse(options?.body || '{}').id || 'job',question:JSON.parse(options?.body || '{}').question,state:'complete',progress:{phase:'complete'},result:data});
@@ -385,4 +385,44 @@ test('project workspace navigates the original hierarchy, finds related subjects
  await click('dialog article button');
  assert.ok(calls.includes('/api/projects/a/items/i1/updates'));
  assert.equal(state.items.length,1);
+});
+
+test('one composer routes statements, follow-up deadlines, delays, meeting changes and executive requests',async t=>{
+ const calls=[];
+ const items=[{id:'i',title:'Transformador TR-02',status:'pendente',node_id:'n',due_date:'2020-02-01',updated_at:'2020-01-01'},
+  {id:'j',title:'Painel',status:'concluido',node_id:'n',due_date:'2020-01-01'}];
+ await mount(t,async(url,options)=>{
+  calls.push([url,JSON.parse(options?.body||'{}')]);
+  if(url.endsWith('/preview'))return reply({token:'preview',changes:[{field:'summary',before:'Previsto',after:'Recebido'}],title:'Transformador',path:'Compras'});
+  if(url.endsWith('/confirm'))return reply({id:'new'});
+  if(url.endsWith('/changes'))return reply({meeting:null,rows:[]});
+  return reply({status:'answered',paragraphs:[],sources:[],warnings:[]});
+ },SecondBrainView,{items,paths:[{id:'n',label:'Compras'}]});
+ const click=async label=>act(()=>[...document.querySelectorAll('button')].find(b=>b.textContent===label).click());
+ await ask('O transformador chegou hoje.');
+ assert.equal(calls.length,0);
+ await click('Ver prévia');
+ assert.equal(calls[0][1].itemId,'i');
+ assert.match(document.body.textContent,/Recebido/);
+ await click('Confirmar alteração');
+ assert.deepEqual(calls[1][1],{token:'preview'});
+ await ask('Corrija o prazo para sexta-feira.');
+ assert.equal(document.querySelector('.assistant-plan select').value,'i');
+ await click('Cancelar');
+ await ask('Quais equipamentos estão atrasados?');
+ assert.match(document.body.textContent,/1 assunto\(s\) em aberto/);
+ await ask('O que mudou desde a última reunião?');
+ assert.match(document.body.textContent,/Não encontrei um registro/);
+ await ask('Prepare um resumo para a diretoria.');
+ assert.ok(calls.at(-1)[0].endsWith('/knowledge/ask'));
+});
+
+test('shared milestones notify only open destinations and expire after a new source version',()=>{
+ const origin={id:'one',node_id:'a',status:'concluido',title:'Recebimento',summary:'OK',updated_at:'2027-01-04',location:''};
+ const target={...origin,id:'two',node_id:'b',status:'pendente',title:'Instalação'};
+ const link={origin_id:'one',target_id:'two',kind:'dependency',shared_version:origin.updated_at,shared_at:'2027-01-05'};
+ const review=(a,b)=>followUp([a,b],new Date('2027-01-06'),[link]);
+ assert.equal(review(origin,target)[0].related[0].id,origin.id);
+ assert.equal(review({...origin,updated_at:'2027-01-06'},target).length,0);
+ assert.equal(review(origin,{...target,updated_at:'2027-01-06'}).length,0);
 });

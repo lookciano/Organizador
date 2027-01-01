@@ -87,7 +87,7 @@ test('PR #1: TiDB migration, authorization and regression', { skip: !target, tim
     const [afterTables] = await admin.query('SHOW TABLES');
     assert.deepEqual(afterTables.map(row => Object.values(row)[0]).filter(name => !tableNames.includes(name)).sort(), [
       'chatask_connections', 'chatask_operations', 'chatask_project_rooms',
-      'item_fact_dates', 'item_memory_boundaries', 'knowledge_analyses', 'knowledge_analysis_chunks',
+      'equipment_items','item_fact_dates','item_links', 'item_memory_boundaries', 'knowledge_analyses', 'knowledge_analysis_chunks',
       'second_brain_tasks', 'source_observations', 'topic_messages', 'topic_presentation',
     ]);
   });
@@ -423,6 +423,52 @@ test('PR #1: TiDB migration, authorization and regression', { skip: !target, tim
     assert.equal((await request(`${analysisBase}/${id}/cancel`,{method:'POST',body:{}})).status,200);
     assert.equal((await request(`${analysisBase}/${id}/advance`,{method:'POST',body:{}})).data.state,'cancelled');
     await admin.execute('DELETE FROM topic_summaries WHERE project_id=?',['project-a']);
+  });
+  await t.test('connections and assistant separate milestones, preview, enforce versions and support undo',async()=>{
+    const base='/api/projects/project-a/';
+    const send=(path,body,user)=>request(base+path,{method:'POST',body,user});
+    for(const [id,node] of [['delivery','parent-a'],['assembly','child-a']]){
+      await admin.execute('INSERT INTO items (id,project_id,node_id,title,summary,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',[id,'project-a',node,'Transformador TR-02','Aguardando','pendente',stamp,stamp]);
+      assert.equal((await send('connections',{origin:id,action:'identify',site:'Aurora',tag:'TR-02',version:stamp,previous:''})).status,200);
+    }
+    const edge={origin:'delivery',target:'assembly',version:stamp,action:'link',kind:'dependency'};
+    assert.equal((await send('connections',edge,'owner-b')).status,403);
+    assert.equal((await send('connections',{...edge,target:'item-b'})).status,409);
+    assert.equal((await send('connections',edge)).status,200);
+    assert.equal((await send('connections',{...edge,origin:'assembly',target:'delivery'})).status,409);
+    assert.equal((await send('connections',{...edge,action:'share',previous:null})).status,200);
+    const {sharedContext}=await import('../server/connections.mjs');
+    assert.equal((await sharedContext(admin,'project-a','child-a')).length,1);
+    assert.equal((await sharedContext(admin,'project-a','child-a','delivery')).length,0);
+    const [[row]]=await admin.execute('SELECT snapshot FROM item_links WHERE origin_id=?',['delivery']);
+    assert.equal(JSON.parse(row.snapshot).summary,'Aguardando');
+    const before=async id=>(await admin.execute('SELECT * FROM items WHERE id=?',[id]))[0][0];
+    const assembly=await before('assembly');
+    const input={itemId:'delivery',nodeId:'parent-a',message:'Corrija o prazo para sexta-feira.'};
+    assert.equal((await send('assistant/preview',{...input,message:'O TR-03 chegou'})).status,409);
+    const preview=await send('assistant/preview',input);
+    assert.equal(preview.status,200,JSON.stringify(preview.data));
+    assert.equal(preview.data.changes[0].field,'due_date');
+    assert.equal((await before('delivery')).updated_at,stamp);
+    const token=preview.data.token;
+    assert.equal((await send('assistant/confirm',{token},'member-a')).status,409);
+    const applied=await send('assistant/confirm',{token});
+    assert.equal(applied.status,200,JSON.stringify(applied.data));
+    assert.equal((await before('delivery')).due_date,preview.data.changes[0].after);
+    assert.equal((await sharedContext(admin,'project-a','child-a')).length,0);
+    assert.equal((await send('assistant/confirm',{token})).status,409);
+    assert.equal((await send('connections',{...edge,action:'share',previous:null})).status,409);
+    const arrival=await send('assistant/preview',{...input,message:'O transformador chegou hoje.'});
+    assert.equal(arrival.status,200,JSON.stringify(arrival.data));
+    assert.equal(arrival.data.changes[0].after,'Recebido hoje.');
+    assert.equal((await send('topic-messages/'+applied.data.id+'/undo',{})).status,200);
+    assert.equal((await send('assistant/confirm',{token:arrival.data.token})).status,409);
+    assert.deepEqual(await before('assembly'),assembly);
+    assert.equal((await before('delivery')).due_date,assembly.due_date);
+    await admin.execute('INSERT INTO sources (id,project_id,author_id,title,kind,body,analysis_status,created_at) VALUES (?,?,?,?,?,?,?,?)',['meeting','project-a','owner-a','Reunião semanal','text','Ata','completed',stamp]);
+    const changes=await request(base+'assistant/changes');
+    assert.ok(changes.data.rows.some(r=>r.id==='delivery'));
+    assert.ok(!changes.data.rows.some(r=>r.id==='item-b'));
   });
   await t.test('logout invalidates the existing session', async () => {
     assert.equal((await request('/api/auth/logout',{method:'POST',body:{}})).status,200);

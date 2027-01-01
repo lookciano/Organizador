@@ -1,3 +1,5 @@
+import { registerAssistant } from './assistant.mjs';
+import { connect, transaction } from './connections.mjs';
 import { recoverIncompleteTopicSummaries } from './summary-recovery.mjs';
 import { editStructure, readStructure } from './structure-editor.mjs';
 import { processTopicConversation, undoTopicMessage } from './topic-conversation.mjs';
@@ -116,6 +118,11 @@ async function membership(req, res, next) {
 }
 
 registerSecondBrainRoutes(app, requireUser, membership, run);
+registerAssistant(app,requireUser,membership,run,updateTopicSummaries);
+app.post('/api/projects/:projectId/connections',requireUser,membership,run(async(req,res)=>{
+  await transaction(db(),sql=>connect(sql,req.params.projectId,req.user.id,req.body||{}));
+  res.json({ok:true});
+}));
 registerAnalysisRoutes(app, requireUser, membership, run, readCookie);
 
 const ownerOnly = (req, res, next) => req.role === 'owner' ? next() : fail(res, 403, 'Somente o responsável pelo projeto pode alterar esta configuração');
@@ -169,7 +176,14 @@ app.get('/api/state', requireUser, run(async (req, res) => {
   }
   const topicSummaries = await prepareTopicSummaries(projectId, nodes, items);
   const executiveSummaries = await prepareExecutiveSummaries(projectId, nodes, topicSummaries);
-  res.json({ user: req.user, projects, project, nodes, sources, items, members, invitations, contextEntries, topicSummaries, executiveSummaries });
+  const [[equipment],[links]]=await Promise.all([
+    db().execute('SELECT item_id,equipment FROM equipment_items WHERE project_id=?',[projectId]),
+    db().execute('SELECT origin_id,target_id,kind,shared_at,shared_version,snapshot FROM item_links WHERE project_id=?',[projectId])
+  ]);
+  const byItem=new Map(equipment.map(row=>[row.item_id,row.equipment]));
+  for(const item of items)if(byItem.has(item.id))item.equipment=byItem.get(item.id);
+  for(const edge of links)if(edge.snapshot)edge.snapshot=JSON.parse(edge.snapshot);
+  res.json({ user: req.user, projects, project, nodes, sources, items, links, members, invitations, contextEntries, topicSummaries, executiveSummaries });
 }));
 
 app.post('/api/projects/:projectId/topics/:nodeId/summary/retry', requireUser, membership, run(async (req, res) => {

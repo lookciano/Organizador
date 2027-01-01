@@ -1,3 +1,4 @@
+import { sharedContext } from './connections.mjs';
 import { memoryCandidates } from './memory.mjs';
 import { randomUUID } from 'node:crypto';
 import { db } from './db.mjs';
@@ -86,7 +87,7 @@ export async function processTopicConversation(source){
     const context=selectProjectContext(await loadProjectContext(source.project_id),[snapshot.topic.path,source.body].join("\n"),8000);
     // Keep the full authorized snapshot for validation even when the LLM sees a shortlist.
     const ranked=await memoryCandidates(source.project_id,snapshot.items,source.body,new Map(snapshot.nodes.map(n=>[n.id,n.title])));
-    const payload={message:source.body,likely_item_ids:ranked.slice(0,8).map(i=>i.id),topic:snapshot.topic,nodes:snapshot.nodes,items:snapshot.items.map(({id,node_id,title,summary,consolidated_text,previous_fact_date,location,discipline,supplier,responsible,status,due_date,attention})=>({id,node_id,title,summary,consolidated_text,previous_fact_date,location,discipline,supplier,responsible,status,due_date,attention:Boolean(attention)})),previous:previous.reverse(),context};
+    const payload={shared_updates:await sharedContext(db(),source.project_id,source.target_node_id),message:source.body,likely_item_ids:ranked.slice(0,8).map(i=>i.id),topic:snapshot.topic,nodes:snapshot.nodes,items:snapshot.items.map(({id,node_id,title,summary,consolidated_text,previous_fact_date,location,discipline,supplier,responsible,status,due_date,attention})=>({id,node_id,title,summary,consolidated_text,previous_fact_date,location,discipline,supplier,responsible,status,due_date,attention:Boolean(attention)})),previous:previous.reverse(),context};
     const plan=Buffer.byteLength(JSON.stringify(payload))>180000?{intent:'clarify',confidence:1,message:'Este tópico reúne muitas informações.',question:'Pode enviar o pedido no subtópico correspondente para limitar a revisão?',style:'unchanged',patches:[]}:await interpretTopicMessage(payload);
     const sql=await db().getConnection();let applied;
     try{await sql.beginTransaction();applied=await applyTopicPlan(sql,source,snapshot,plan);await sql.commit();}catch(error){await sql.rollback();throw error;}finally{sql.release();}
