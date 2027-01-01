@@ -25,12 +25,12 @@ async function preview(project,user,{nodeId,itemId,message}){
   if(typeof nodeId!=='string'||typeof itemId!=='string'||typeof message!=='string'||!message.trim()||message.length>4000)conflict('Selecione um assunto e escreva uma atualização.');
   const [[node]]=await db().execute('SELECT id FROM structure_nodes WHERE project_id=? AND id=? AND archived=0',[project,nodeId]);
   if(!node)conflict('Tópico indisponível.');
-  const {topic,items}=await loadTopicConversation(project,nodeId);
+  const {topic,items,registry}=await loadTopicConversation(project,nodeId);
   const item=items.find(i=>i.id===itemId&&i.node_id===nodeId);
   if(!item||differentEquipment(item.title,message))conflict('Confira o assunto e o código do equipamento.');
   const [[identity]]=await db().execute('SELECT equipment FROM equipment_items WHERE project_id=? AND item_id=?',[project,item.id]);
   if(identity&&differentEquipment(identity.equipment.split(' / ').at(-1),message))conflict('O código informado difere da identificação confirmada.');
-  const snapshot={topic,nodes:[topic],items:[item]};
+  const snapshot={topic,nodes:[topic],items:[item],registry};
   const due=weekdayDeadline(message);
   const {id,node_id,title,summary,consolidated_text,previous_fact_date,status,due_date,attention,location,supplier,discipline,responsible}=item;
   const target={id,node_id,title,summary,consolidated_text,previous_fact_date,status,due_date,attention:!!attention,location,supplier,discipline,responsible,equipment:identity?.equipment};
@@ -41,7 +41,7 @@ async function preview(project,user,{nodeId,itemId,message}){
       status:item.status,location:item.location||'',supplier:item.supplier||'',responsible:item.responsible||'',discipline:item.discipline||'',due_date:due}]
   }:await interpretTopicMessage({message,topic,nodes:[topic],items:[target],likely_item_ids:[item.id],previous:[],
     context:selectProjectContext(await loadProjectContext(project),[topic.path,title,message].join(' '),8000),shared_updates:references});
-  const validated=validateTopicPlan(plan,[item],[topic],message);
+  const validated=validateTopicPlan(plan,[item],[topic],message,registry);
   const patch=validated.patches[0];
   if(validated.style!=='unchanged'||validated.patches.length!==1||patch.item_id!==item.id)
     conflict(validated.question||'Nenhuma alteração segura para este assunto. Especifique a mudança.');

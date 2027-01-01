@@ -1,3 +1,4 @@
+import {contextCheck,reviewMemory} from './structural-memory.mjs';
 import { reportStation } from './report-stations.mjs';
 import { buildStationRegistry } from './stations.mjs';
 import { registerAssistant } from './assistant.mjs';
@@ -194,6 +195,8 @@ app.get('/api/state', requireUser, run(async (req, res) => {
     if(!scopes.has(key))scopes.set(key,reportStation({node_path:paths.get(item.node_id),location:item.location},registry));
     item.report_station=scopes.get(key);
   }
+  const hints=reviewMemory(items,paths,registry);
+  for(const item of items)if(hints.has(item.id))item.memory_warning=hints.get(item.id);
   for(const edge of links)if(edge.snapshot)edge.snapshot=JSON.parse(edge.snapshot);
   res.json({ user: req.user, projects, project, nodes, sources, items, links, members, invitations, contextEntries, topicSummaries, executiveSummaries });
 }));
@@ -599,12 +602,11 @@ app.post('/api/projects/:projectId/items', requireUser, membership, run(async (r
   const summary = text(req.body.summary, 5000);
   let nodeId = req.body.nodeId || null;
   let classification = 'chosen';
+  const [nodes] = await db().execute('SELECT id,parent_id,title FROM structure_nodes WHERE project_id=? AND archived=0', [req.params.projectId]);
   if (nodeId) {
-    const [nodes] = await db().execute('SELECT id FROM structure_nodes WHERE id=? AND project_id=? AND archived=0', [nodeId, req.params.projectId]);
-    if (!nodes.length) return fail(res, 400, 'Categoria inválida');
+    if (!nodes.some(n=>n.id===nodeId)) return fail(res, 400, 'Categoria inválida');
   } else {
     classification = 'needs_confirmation';
-    const [nodes] = await db().execute('SELECT id,parent_id,title FROM structure_nodes WHERE project_id=? AND archived=0', [req.params.projectId]);
     if (nodes.length && (process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY)) {
       try {
         const projectContext = await projectContextWindow(req.params.projectId, `${title} ${summary} ${req.body.location || ''} ${req.body.discipline || ''}`);
@@ -618,6 +620,14 @@ app.post('/api/projects/:projectId/items', requireUser, membership, run(async (r
       }
     }
   }
+  let location=text(req.body.location,160);
+  if(nodeId){
+    const scope=contextCheck(structurePaths(nodes).find(n=>n.id===nodeId),buildStationRegistry(nodes),{title,location},null,summary);
+    if(scope.warning&&classification==='automatic'){
+      nodeId=null;
+      classification='needs_confirmation';
+    }else if(!scope.warning&&!location)location=scope.location;
+  }
   const sourceId = randomUUID();
   const itemId = randomUUID();
   const stamp = now();
@@ -627,7 +637,7 @@ app.post('/api/projects/:projectId/items', requireUser, membership, run(async (r
     await connection.execute('INSERT INTO sources (id,project_id,author_id,title,kind,body,analysis_status,created_at) VALUES (?,?,?,?,?,?,?,?)',
       [sourceId, req.params.projectId, req.user.id, `Registro manual: ${title}`, 'manual', summary, 'manual', stamp]);
     await connection.execute('INSERT INTO items (id,project_id,node_id,title,summary,location,discipline,supplier,responsible,status,due_date,attention,confidence,latest_source_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [itemId, req.params.projectId, nodeId, title, summary, text(req.body.location, 160), text(req.body.discipline, 160), text(req.body.supplier, 160), text(req.body.responsible, 160), ['pendente','em_andamento','bloqueado','concluido','informativo'].includes(req.body.status) ? req.body.status : 'pendente', /^\d{4}-\d{2}-\d{2}$/.test(req.body.dueDate) ? req.body.dueDate : '', Number(Boolean(req.body.attention)), 1, sourceId, stamp, stamp]);
+      [itemId, req.params.projectId, nodeId, title, summary, location, text(req.body.discipline, 160), text(req.body.supplier, 160), text(req.body.responsible, 160), ['pendente','em_andamento','bloqueado','concluido','informativo'].includes(req.body.status) ? req.body.status : 'pendente', /^\d{4}-\d{2}-\d{2}$/.test(req.body.dueDate) ? req.body.dueDate : '', Number(Boolean(req.body.attention)), 1, sourceId, stamp, stamp]);
     await connection.execute('INSERT INTO item_updates (id,item_id,source_id,author_id,summary,evidence,previous_status,new_status,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
       [randomUUID(), itemId, sourceId, req.user.id, summary, summary, null, req.body.status || 'pendente', stamp]);
     await connection.commit();
@@ -671,7 +681,10 @@ app.get('/api/projects/:projectId/sources/:sourceId/review', requireUser, member
     byItem.get(row.id).excerpts.push({ id: row.update_id, summary: row.source_summary, evidence: row.source_evidence, created_at: row.source_update_at });
   }
   const [observations]=await db().execute(`SELECT o.id,o.item_id,o.decision,o.reason,o.fact_date,o.created_at,o.entry_json,i.summary AS current_summary,i.updated_at AS expected_updated_at FROM source_observations o JOIN items i ON i.id=o.item_id AND i.project_id=o.project_id WHERE o.project_id=? AND o.source_id=? ORDER BY o.created_at,o.id`,[req.params.projectId,req.params.sourceId]);
-  res.json({ entries: [...byItem.values()], observations:observations.map(({entry_json,...row})=>({...row,title:JSON.parse(entry_json).title,summary:JSON.parse(entry_json).summary,evidence:JSON.parse(entry_json).evidence})) });
+  res.json({ entries: [...byItem.values()], observations:observations.map(({entry_json,...row})=>{
+    const {title,summary,evidence,before}=JSON.parse(entry_json);
+    return {...row,title,summary,evidence,previous_summary:before?.summary};
+  }) });
 }));
 
 app.post('/api/projects/:projectId/observations/:observationId/resolve', requireUser, membership, run(async(req,res)=>{

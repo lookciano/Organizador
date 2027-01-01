@@ -185,5 +185,27 @@ test('TiDB: additive migration, preserved accounts and safe ingestion', {skip:!t
   await sql.execute("UPDATE topic_summaries SET analysis_status='failed',analysis_error=? WHERE node_id='repair'",[message]);
   assert.equal(await recoverIncompleteTopicSummaries(db()),0);
  });
+ await t.test('full path, conflicting sites and chronology preserve both source and previous version',async()=>{
+  await sql.execute('INSERT INTO structure_nodes VALUES (?,?,?,?,?,?,?)',['station','project','node','Ourolândia II',0,0,stamp]);
+  const first={...base,nodeId:'station',title:'Cubículo QD-17',location:'',summary:'Em transporte.',status:'em_andamento',evidence:'QD-17 em transporte.'};
+  await ingest(await source('structural-first'),[first]);
+  const read=async()=> (await sql.execute('SELECT * FROM items WHERE node_id=?',['station']))[0];
+  const [item]=await read();
+  assert.equal(item.location,'Ourolândia II');
+  const next={...first,existingItemId:item.id,evidence:'QD-17 chegou.',summary:'Entregue. Montagem aguarda obra civil.',factDate:'2026-11-22'};
+  assert.equal((await ingest(await source('structural-next'),[next])).applied,1);
+  const [[audit]]=await sql.execute('SELECT entry_json FROM source_observations WHERE source_id=?',['structural-next']);
+  assert.equal(JSON.parse(audit.entry_json).before.summary,first.summary);
+  const saved=await read();
+  assert.equal(saved.length,1);assert.equal(saved[0].summary,next.summary);
+  assert.equal((await ingest(await source('structural-conflict'),[{...next,location:'Ceará Mirim II'}])).review,1);
+  assert.equal((await ingest(await source('structural-regression'),[{...first,factDate:'2026-11-23'}])).review,1);
+  assert.deepEqual(await read(),saved);
+  const [[count]]=await sql.execute('SELECT COUNT(*) AS n FROM item_updates WHERE item_id=?',[item.id]);
+  assert.equal(count.n,2);
+  await ingest(await source('structural-new'),[{...first,title:'Cubículo QD-20',location:'Ibicoara'}]);
+  const [[pending]]=await sql.execute('SELECT node_id,attention FROM items WHERE latest_source_id=?',['structural-new']);
+  assert.equal(pending.node_id,null);assert.equal(pending.attention,1);
+ });
  const [[user]]=await sql.execute('SELECT password_hash FROM users WHERE id=?',['owner']);assert.equal(user.password_hash,'preserve-this-hash');
 });

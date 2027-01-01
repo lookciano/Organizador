@@ -47,7 +47,9 @@ export function verifiedDate(date, evidence, passage) {
   const parsed=new Date(`${date}T00:00:00Z`);
   if(!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==date)return '';
   const [y,m,d]=date.split('-');
-  return evidence.includes(date)||new RegExp(`\\b0?${Number(d)}[/.\\-]0?${Number(m)}[/.\\-]${y}\\b`).test(evidence)?date:'';
+  const month='janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro'.split(' ')[Number(m)-1];
+  const written=new RegExp(`\\b0?${Number(d)} (?:de )?${normalized(month)} (?:de )?${y}\\b`).test(normalized(evidence));
+  return written||evidence.includes(date)||new RegExp(`\\b0?${Number(d)}[/.\\-]0?${Number(m)}[/.\\-]${y}\\b`).test(evidence)?date:'';
 }
 export function sameLocation(a,b) { return !a||!b||normalized(a)===normalized(b); }
 export function exactItemKey(item) {return [item.nodeId??item.node_id??'',normalized(item.title),normalized(item.location),normalized(item.discipline)].join('|');}
@@ -61,10 +63,12 @@ export function observationDecision(old, entry, chronology=null) {
   // A semantic repeat is accepted only against the exact version the model saw.
   const repeat=normalized(entry.summary)===normalized(old.summary)
     ||(entry.relation==='repeat'&&entry.confidence>=0.9&&entry.basedOnUpdatedAt===old.updated_at);
-  if(repeat&&!differing)return {decision:'repeat',reason:'Reafirma a informação já consolidada; fonte adicional preservada.'};
+  if(repeat&&!differing&&!stateConflict(old,entry))return {decision:'repeat',reason:'Reafirma a informação já consolidada; fonte adicional preservada.'};
   if(entry.basedOnUpdatedAt&&entry.basedOnUpdatedAt!==old.updated_at)return {decision:'review',reason:'O assunto mudou durante a análise deste envio. Confira a versão atual antes de substituir.'};
   const priorDate=chronology?.item_updated_at===old.updated_at?chronology.fact_date:'';
   if(entry.factDate&&priorDate&&entry.factDate<priorDate)return {decision:'historical',reason:`Informação de ${entry.factDate}, anterior à situação de ${priorDate}.`};
+  const conflict=stateConflict(old,entry);
+  if(conflict)return {decision:'review',reason:conflict};
   if(entry.factDate&&!priorDate&&entry.factDate<old.updated_at.slice(0,10))return {decision:'review',reason:'A informação tem data anterior ao registro atual, cuja data do fato ainda não foi confirmada.'};
   if(priorDate&&!entry.factDate)return {decision:'review',reason:'O assunto tem uma data de referência confirmada; a nova informação não tem data comprovada.'};
   if((!entry.factDate||!priorDate||entry.factDate===priorDate)&&differing&&(
@@ -73,4 +77,20 @@ export function observationDecision(old, entry, chronology=null) {
     ||['responsible','supplier','location','discipline'].some(k=>entry[k]&&old[k]&&normalized(entry[k])!==normalized(old[k]))
   ))return {decision:'review',reason:'Mudança de situação, prazo ou identificação do assunto sem cronologia suficiente para substituir o estado atual.'};
   return {decision:'applied',reason:'Atualização incorporada ao assunto.'};
+}
+
+// Stages can coexist: a delivered asset may still await installation.
+export function stateConflict(old,entry){
+  if(!old)return '';
+  const before=normalized(old.summary);
+  const after=normalized(entry.summary);
+  const delivered=text=>/\b(entregue|entregues|recebido|recebida|chegou|entrega confirmada)\b/.test(text)&&!/(nao|nunca) (foi |foram )?(entregue|recebid|chegou)/.test(text);
+  if(before===after&&old.status===entry.status)return '';
+  if(delivered(before)&&!delivered(after)&&/\b(em transporte|em fabricacao|entrega prevista|previsao de entrega|aguarda entrega|nao entregue|falta entregar)\b/.test(after))
+    return 'Há entrega registrada para este assunto. A previsão é de outro lote ou corrige o recebimento?';
+  if(entry.status==='concluido'&&/\b(aguardando|falta|pendente|depende de|ainda nao)\b/.test(after)&&!/\b(sem pendencias|nao falta|nada pendente)\b/.test(after))
+    return 'O texto ainda indica uma dependência. Qual etapa foi concluída e qual continua aberta?';
+  if(old.status==='concluido'&&entry.status==='informativo'&&after!==before)
+    return 'O assunto está concluído. Esta informação altera a conclusão?';
+  return '';
 }

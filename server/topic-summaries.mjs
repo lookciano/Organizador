@@ -39,13 +39,24 @@ function contextQuery(path, items) {
   return [path, ...items.flatMap((item) => [item.title, item.summary, item.location, item.discipline, item.supplier, item.responsible])].filter(Boolean).join(' ');
 }
 
-function fingerprint(topicPath, items, isMainSection = false, paths = new Map(), projectContext = '', presentation = '') {
-  const records = items.map((item) => [item.id, item.node_id, paths.get(item.node_id) || '', item.location, item.discipline, item.title, item.summary, item.status, item.responsible, item.supplier, item.due_date, item.attention, item.updated_at, item.update_count || 0]);
+function fingerprint(topicPath, items, isMainSection = false, paths = new Map(), projectContext = '', presentation = '', legacy = false) {
+  const records = items.map((item) => [item.id, item.node_id,
+    ...(legacy ? (isMainSection ? [paths.get(item.node_id) || ''] : []) : [paths.get(item.node_id) || '', item.location, item.discipline]),
+    item.title, item.summary, item.status, item.responsible, item.supplier, item.due_date, item.attention, item.updated_at, item.update_count || 0]);
   records.sort((a, b) => a[0].localeCompare(b[0]));
-  const input = [isMainSection ? MAIN_SECTION_SUMMARY_VERSION : SUMMARY_VERSION, topicPath, records];
+  const version = legacy ? (isMainSection ? 10 : 8) : (isMainSection ? MAIN_SECTION_SUMMARY_VERSION : SUMMARY_VERSION);
+  const input = [version, topicPath, records];
   if (presentation) input.push(['presentation',presentation]);
   if (projectContext) input.push(createHash('sha256').update(projectContext).digest('hex'));
   return createHash('sha256').update(JSON.stringify(input)).digest('hex');
+}
+
+// Keep matching completed summaries from the previous release until the source changes.
+export function summaryRevision(old, inputs) {
+  const current = fingerprint(...inputs);
+  if (old?.analysis_status === 'completed' && old.summary && old.revision !== current
+      && old.revision === fingerprint(...inputs, true)) return old.revision;
+  return current;
 }
 
 async function generate(nodeId, projectId, revision) {
@@ -203,8 +214,9 @@ export async function prepareTopicSummaries(projectId, nodes, items) {
     }
     const topicPath = paths.get(node.id) || node.title;
     const projectContext = selectProjectContext(contextEntries, contextQuery(topicPath, records));
-    const revision = fingerprint(topicPath, records, !node.parent_id, paths, projectContext, inheritedPresentation(node.id,nodes,presentations));
     const old = existing.get(node.id);
+    const inputs = [topicPath, records, !node.parent_id, paths, projectContext, inheritedPresentation(node.id,nodes,presentations)];
+    const revision = summaryRevision(old, inputs);
     const retryWithKey = old?.analysis_status === 'needs_key' && hasModelKey();
     const retryAfterColumnExpansion = old?.analysis_status === 'failed' && /Data too long for column 'summary'/i.test(old.analysis_error || '');
     const initialStatus = hasModelKey() ? 'pending' : 'needs_key';
