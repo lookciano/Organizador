@@ -1,3 +1,4 @@
+import { searchMemory, rankMemory } from './memory.mjs';
 import { randomUUID } from 'node:crypto';
 import { db } from './db.mjs';
 import { loadLivingReportKnowledge, livingReportQuery, selectKnowledge, validateKnowledgeBlocks, validateConversation } from './knowledge.mjs';
@@ -16,6 +17,16 @@ const activeQuestions = new Set();
 
 export function registerSecondBrainRoutes(app, requireUser, membership, run) {
   const guard = [requireUser, membership];
+  app.post('/api/projects/:projectId/memory/search', ...guard, run(async (req,res) => {
+    const query=req.body?.query;
+    if(typeof query!=='string'||query.trim().length<2||query.length>500)return res.status(400).json({error:'Pesquise entre 2 e 500 caracteres.'});
+    if(activeQuestions.has(req.user.id)||activeQuestions.size>=3)return res.status(429).json({error:'Outra consulta em andamento. Tente novamente em instantes.'});
+    activeQuestions.add(req.user.id);
+    try {
+      res.set('Cache-Control','no-store');
+      res.json(await searchMemory(req.params.projectId,query.trim(),db(),clean(req.body.relatedId,36)));
+    } finally { activeQuestions.delete(req.user.id); }
+  }));
   app.post('/api/projects/:projectId/knowledge/ask', ...guard, run(async (req,res) => {
     const question = req.body.question;
     if(typeof question !== 'string' || question.trim().length < 3 || question.length > 4000) return res.status(400).json({error:'Escreva uma instrução entre 3 e 4.000 caracteres.'});
@@ -28,7 +39,12 @@ export function registerSecondBrainRoutes(app, requireUser, membership, run) {
       const hasAI = Boolean(process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY);
       if(!documents.length) return res.json({status:'no_evidence',blocks:[],paragraphs:[],sources:[],warnings,message:'O Relatório vivo ainda não tem sínteses ou resumos salvos para fundamentar a resposta.'});
       const plan = livingReportQuery(question.trim(),history);
-      const {sources,omitted} = selectKnowledge(documents,plan.search_terms.join(' ') || question,plan);
+      let {sources,omitted} = selectKnowledge(documents,plan.search_terms.join(' ') || question,plan);
+      if(!sources.length && plan.scope==='focused'){
+        const ranked=await rankMemory(req.params.projectId,question,documents);
+        sources=ranked.results.slice(0,8).map(({excerpt,...row},index)=>({...row,text:excerpt,number:index+1}));
+        warnings.push(...ranked.warnings);
+      }
       if(omitted) warnings.push('A resposta usa uma seleção das sínteses e dos resumos. Refine o assunto ou peça uma análise detalhada para ampliar a leitura.');
       if(!sources.length) return res.json({status:'no_evidence',blocks:[],paragraphs:[],sources:[],warnings,message:'Não encontrei esse assunto nas sínteses e nos resumos salvos. Indique outro nome de equipamento, local ou tópico.'});
       let blocks = [];

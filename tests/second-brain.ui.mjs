@@ -350,3 +350,39 @@ test('PDF title includes the report type, safe project name and date, then reset
  assert.match(name,/^Acompanhamento geral - Alfa-Beta - \d{4}-\d{2}-\d{2}$/);
  assert.equal(document.title,original);
 });
+
+test('project workspace navigates the original hierarchy, finds related subjects and opens the source history',async t=>{
+ const project={id:'a',name:'Projeto Aurora',role:'owner'};
+ const state={projects:[project],project,user:{email:'tester@example.invalid'},
+   items:[{id:'i1',node_id:'c',title:'Painel QD17',location:'Aurora',status:'pendente',summary:'Reposição em análise',updated_at:new Date().toISOString()}],
+   nodes:[{id:'r',title:'Suprimentos',parent_id:null},{id:'c',title:'Cubículos',parent_id:'r'}]};
+ const App=(await import(pathToFileURL(`${temporary}/app.mjs`))).default;
+ const dialog=window.HTMLDialogElement.prototype;
+ const oldStorage=globalThis.localStorage,scroll=window.scrollTo;
+ globalThis.localStorage=window.localStorage;localStorage.setItem('organizador_project','a');
+ window.scrollTo=()=>{};
+ const oldShow=dialog.showModal,oldClose=dialog.close;
+ dialog.showModal=function(){this.open=true;};dialog.close=function(){this.open=false;};
+ t.after(()=>{globalThis.localStorage=oldStorage;window.scrollTo=scroll;dialog.showModal=oldShow;dialog.close=oldClose;});
+ const calls=[];
+ await mount(t,async(url,options)=>{
+   calls.push(url);
+   if(url.includes('/api/state'))return reply(state);
+   if(url.endsWith('/memory/search')){
+     assert.deepEqual(JSON.parse(options.body),{query:'Painel QD17 Aurora',relatedId:'i1'});
+     return reply({warnings:[],results:[{id:'h',item_id:'i1',kind:'historico',title:'Documento',excerpt:'Evidência sintética',created_at:new Date().toISOString()}]});
+   }
+   return reply({updates:[]});
+ },App);
+ const click=async selector=>act(()=>document.querySelector(selector).click());
+ await click('[aria-label="Expandir Suprimentos"]');
+ await click('[title="Cubículos"]');
+ assert.equal(document.querySelector('.topic-space .studio-kicker').textContent,'Suprimentos › Cubículos');
+ assert.match(document.querySelector('.current-subject').textContent,/Reposição em análise/);
+ await click('.current-subject button:last-child');
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,100));});
+ assert.match(document.querySelector('dialog').textContent,/Evidência sintética/);
+ await click('dialog article button');
+ assert.ok(calls.includes('/api/projects/a/items/i1/updates'));
+ assert.equal(state.items.length,1);
+});

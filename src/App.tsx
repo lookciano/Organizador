@@ -1,3 +1,5 @@
+import { ProjectTree, ProjectHome, TopicSpace, MemoryDialog } from "./Studio";
+import { LayoutDashboard, BookOpen, Sparkles, ListChecks, Inbox, Settings2, Network, Users, Files, FileText, Library, Layers, Menu, X, Search, Plus, LogOut, PanelsTopLeft } from "lucide-react";
 import { followUp } from "./followUp";
 export { followUp } from "./followUp";
 import { StructureEditor } from "./StructureEditor";
@@ -10,10 +12,10 @@ import { TasksView } from "./ChataskTasks";
 export { TasksView } from "./ChataskTasks";
 
 type User = { id: string; email: string };
-type Project = { id: string; name: string; description: string; role: string; created_at: string };
-type Node = { id: string; parent_id: string | null; title: string; sort_order: number; archived: number };
+export type Project = { id: string; name: string; description: string; role: string; created_at: string };
+export type Node = { id: string; parent_id: string | null; title: string; sort_order: number; archived: number };
 type Source = { id: string; title: string; kind: string; body: string; file_name: string | null; analysis_status: string; analysis_error: string | null; topic_count?: number; review_count?: number; repeat_count?: number; author_email: string | null; created_at: string };
-type Item = { id: string; node_id: string | null; title: string; summary: string; location: string; discipline: string; supplier: string; responsible: string; status: string; due_date: string; attention: number; confidence: number; source_title: string | null; latest_update: string | null; latest_update_at: string | null; latest_update_author: string | null; update_count: number; created_at: string; updated_at: string };
+export type Item = { id: string; node_id: string | null; title: string; summary: string; location: string; discipline: string; supplier: string; responsible: string; status: string; due_date: string; attention: number; confidence: number; source_title: string | null; latest_update: string | null; latest_update_at: string | null; latest_update_author: string | null; update_count: number; created_at: string; updated_at: string };
 type SourceObservation = {id:string;item_id:string;decision:string;reason:string;fact_date:string;created_at:string;title:string;summary:string;evidence:string;current_summary:string;expected_updated_at:string};
 type ReviewEntry = { item: Item; excerpts: { id: string; summary: string; evidence: string; created_at: string }[] };
 type Member = { id: string; email: string; role: string };
@@ -25,7 +27,7 @@ type HistoryEntry = { id: string; item_id: string; summary: string; evidence: st
 type TopicSummary = { node_id: string; summary: string; important_change: string; analysis_status: string; analysis_error: string | null; generated_at: string | null; progress_completed?: number; progress_total?: number };
 type ExecutiveSummary = { node_id: string; summary: string; analysis_status: string; analysis_error: string | null; generated_at: string | null };
 type State = { user: User; projects: Project[]; project?: Project; nodes?: Node[]; sources?: Source[]; items?: Item[]; members?: Member[]; invitations?: Invitation[]; contextEntries?: ContextEntry[]; topicSummaries?: TopicSummary[]; executiveSummaries?: ExecutiveSummary[] };
-type View = "brain" | "tasks" | "overview" | "items" | "organize" | "sources" | "context" | "structure" | "people" | "reports";
+type View = "home" | "topic" | "brain" | "tasks" | "overview" | "items" | "organize" | "sources" | "context" | "structure" | "people" | "reports";
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, { credentials: "include", ...options, headers: { ...(options?.body instanceof FormData ? {} : { "Content-Type": "application/json" }), ...options?.headers } });
@@ -35,9 +37,7 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 const post = <T,>(path: string, body: unknown, method = "POST") => api<T>(path, { method, body: JSON.stringify(body) });
-const date = (value: string | null | undefined) => value
-  ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + "T12:00:00" : value).toLocaleDateString("pt-BR")
-  : "—";
+const date = (value: string | null | undefined) => value ? new Date(value).toLocaleDateString("pt-BR") : "—";
 const dateTime = (value: string | null | undefined) => value ? new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—";
 function categoryOptions(nodes: Node[]) {
   const active = nodes.filter((node) => !node.archived);
@@ -55,21 +55,22 @@ function categoryOptions(nodes: Node[]) {
   }).sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
 }
 const statusName: Record<string, string> = { pendente: "Pendente", em_andamento: "Em andamento", bloqueado: "Bloqueado", concluido: "Concluído", informativo: "Informativo" };
-const views: { id: View; label: string; icon: string }[] = [
-  { id: "brain", label: "Segundo Cérebro", icon: "✦" },
-  { id: "tasks", label: "Tarefas", icon: "☑" },
-  { id: "overview", label: "Relatório vivo", icon: "◫" },
-  { id: "items", label: "Assuntos", icon: "▤" },
-  { id: "organize", label: "Organizar", icon: "✎" },
-  { id: "sources", label: "Conversa", icon: "▧" },
-  { id: "context", label: "Contexto", icon: "✦" },
-  { id: "structure", label: "Estrutura", icon: "⌘" },
-  { id: "people", label: "Usuários", icon: "♙" },
-  { id: "reports", label: "Matrizes e PDF", icon: "▣" },
+const views: {id: View; label: string; icon: typeof Inbox}[] = [
+  {id:"home",label:"Visão geral",icon:LayoutDashboard},
+  {id:"overview",label:"Relatório vivo",icon:BookOpen},
+  {id:"brain",label:"Assistente IA",icon:Sparkles},
+  {id:"tasks",label:"Tarefas",icon:ListChecks},
+  {id:"organize",label:"Revisões",icon:Inbox},
+  {id:"items",label:"Todos os assuntos",icon:Layers},
+  {id:"sources",label:"Registros e arquivos",icon:Files},
+  {id:"context",label:"Contexto",icon:Library},
+  {id:"structure",label:"Editar estrutura",icon:Network},
+  {id:"people",label:"Usuários",icon:Users},
+  {id:"reports",label:"Matrizes e PDF",icon:FileText},
 ];
 
 function isOverdue(item: Item) {
-  return Boolean(item.due_date && openItem(item) && new Date(`${item.due_date}T23:59:59.999`) < new Date());
+  return Boolean(item.due_date && item.status !== "concluido" && new Date(`${item.due_date}T23:59:59`) < new Date());
 }
 
 function Status({ item }: { item: Item }) {
@@ -80,7 +81,14 @@ export default function App() {
   const inviteToken = new URLSearchParams(window.location.search).get("convite");
   const [state, setState] = useState<State | null>(null);
   const [projectId, setProjectId] = useState(localStorage.getItem("organizador_project") || "");
-  const [view, setView] = useState<View>("overview");
+  const [view, setView] = useState<View>("home");
+  const [menu,setMenu]=useState(false);
+  const [memory,setSearch]=useState<{text:string;relatedId?:string}|null>(null);
+  function setMemory(text:string|null,relatedId?:string){setSearch(text===null?null:{text,relatedId});}
+  const [sourceFocus,setSourceFocus]=useState("");
+  const [topicId,setTopicId]=useState("");
+  const refreshId=useRef(0);
+  const drawerId=useRef(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -94,7 +102,18 @@ export default function App() {
   const [updates, setUpdates] = useState<Update[]>([]);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
 
+  useEffect(()=>{
+    const shortcuts=(event:KeyboardEvent)=>{
+      if(event.key==="Escape")setMenu(false);
+      if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="k"&&state?.project&&!selectedItem&&!showManual&&!showCreateProject){
+        event.preventDefault();setMenu(false);setMemory("");
+      }
+    };
+    window.addEventListener("keydown",shortcuts);
+    return ()=>window.removeEventListener("keydown",shortcuts);
+  },[state?.project,selectedItem,showManual,showCreateProject]);
   const refresh = useCallback(async (id = projectId) => {
+    const sequence=++refreshId.current;
     try {
       let next: State;
       try { next = await api<State>(`/api/state${id ? `?projectId=${encodeURIComponent(id)}` : ""}`); }
@@ -103,20 +122,23 @@ export default function App() {
         next = await api<State>("/api/state");
         id = "";
       }
+      if(sequence!==refreshId.current)return;
       if (!id && next.projects.length) {
         const fallback = next.projects[0].id;
-        setProjectId(fallback);
         localStorage.setItem("organizador_project", fallback);
         next = await api<State>(`/api/state?projectId=${encodeURIComponent(fallback)}`);
+        if(sequence===refreshId.current)setProjectId(fallback);
       }
+      if(sequence!==refreshId.current)return;
       setState(next);
       setSyncedAt(new Date().toISOString());
       setError("");
     } catch (cause) {
+      if(sequence!==refreshId.current)return;
       if (cause instanceof Error && cause.message.includes("login")) setState(null);
       else if (cause instanceof Error && cause.message.includes("Sessão")) setState(null);
       else setError(cause instanceof Error ? cause.message : "Falha ao carregar dados");
-    } finally { setLoading(false); }
+    } finally { if(sequence===refreshId.current)setLoading(false); }
   }, [projectId]);
 
   useEffect(() => { if (!inviteToken) void refresh(); else setLoading(false); }, [refresh, inviteToken]);
@@ -141,12 +163,12 @@ export default function App() {
     setReviewDirty(false);
     return true;
   };
-  const chooseProject = (id: string) => { if (!leaveReview()) return; setShowCreateProject(false); setSelectedItem(null); setShowManual(false); setProjectId(id); setReviewSourceId(""); localStorage.setItem("organizador_project", id); setView("overview"); void refresh(id); };
+  const chooseProject = (id: string) => { if (!leaveReview()) return; setShowCreateProject(false); setSelectedItem(null); setShowManual(false); setProjectId(id); setReviewSourceId(""); localStorage.setItem("organizador_project", id); setView("home"); setMenu(false);setMemory(null);setTopicId("");setSourceFocus("");setUpdates([]);void refresh(id); };
   const after = async (message = "Alterações salvas") => { await refresh(); setNotice(message); setTimeout(() => setNotice(""), 5000); };
   const openItem = async (item: Item) => {
-    setSelectedItem(item);
-    try { const result = await api<{ updates: Update[] }>(`/api/projects/${projectId}/items/${item.id}/updates`); setUpdates(result.updates); }
-    catch { setUpdates([]); }
+    const seq=++drawerId.current;setUpdates([]);setSelectedItem(item);
+    try { const result = await api<{ updates: Update[] }>(`/api/projects/${projectId}/items/${item.id}/updates`); if(seq===drawerId.current)setUpdates(result.updates); }
+    catch { if(seq===drawerId.current)setUpdates([]); }
   };
 
   if (inviteToken) return <InviteScreen token={inviteToken} />;
@@ -157,34 +179,70 @@ export default function App() {
   const items = state.items || [];
   const sources = state.sources || [];
   const nodes = state.nodes || [];
-  const counts = { open: items.filter((item) => item.status !== "concluido" && item.status !== "informativo").length, attention: items.filter((item) => item.attention || item.status === "bloqueado").length, overdue: items.filter(isOverdue).length, done: items.filter((item) => item.status === "concluido").length };
+  const paths=categoryOptions(nodes);
+  const focusedSummary=state.topicSummaries?.find(s=>s.node_id===topicId);
+  const focus=nodes.find(n=>!n.archived&&n.id===topicId);
+  const navigate=(next:View,id="")=>{
+    if((next!==view||showCreateProject)&&!leaveReview())return;
+    setShowCreateProject(false);setMenu(false);setView(next);setTopicId(id);setSourceFocus("");
+    window.scrollTo(0,0);
+  };
+  const go=(id:string)=>navigate("topic",id);
+  const nav=(entries:typeof views)=>entries.map(({id,label,icon:Icon})=>
+    <button key={id} aria-current={!showCreateProject&&view===id?"page":undefined} className="rail-link" disabled={!project} onClick={()=>navigate(id)}><Icon/>{label}</button>);
 
-  return <div className="shell">
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-mark">{project?.name.split(/\s+/).slice(0,2).map(word=>word[0]).join("").toUpperCase() || "O"}</div><div><strong>Organizador</strong><small>{project?.name || "PROJETOS"}</small></div></div>
-      <div className="sidebar-section-label">ESPAÇO DE TRABALHO</div>
+  return <div className="shell studio">
+    {menu&&<button aria-label="Fechar menu" className="rail-mask" onClick={()=>setMenu(false)}/>}
+    <aside className="sidebar rail" data-open={menu}>
+      <div className="rail-brand"><PanelsTopLeft/>Organizador<button className="mobile-toggle" onClick={()=>setMenu(false)} aria-label="Fechar navegação"><X/></button></div>
+      <div className="rail-label">Projeto<button title="Novo projeto" aria-label="Novo projeto" onClick={()=>{if(leaveReview()){setShowCreateProject(true);setMenu(false);setError("");}}}><Plus size={16}/></button></div>
       <select className="project-select" value={projectId} onChange={(event) => chooseProject(event.target.value)} aria-label="Selecionar projeto">
         <option value="">Selecionar projeto</option>
         {state.projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
       </select>
-      <button className="new-project-button" onClick={()=>{if(leaveReview()){setShowCreateProject(true);setError("");}}}>＋ Novo projeto</button>
-      <nav className="nav" aria-label="Navegação principal">
-        {views.map((entry) => <button key={entry.id} className={!showCreateProject && view === entry.id ? "nav-link active" : "nav-link"} onClick={() => { if ((entry.id !== view || showCreateProject) && leaveReview()) {setShowCreateProject(false);setView(entry.id);} }} disabled={!project}><span className="nav-icon">{entry.icon}</span>{entry.label}{entry.id === "items" && !!counts.open && <em>{counts.open}</em>}</button>)}
-      </nav>
-      <div className="sidebar-bottom"><div className="side-help"><strong>Uma fonte. Várias perspectivas.</strong><p>Informações registradas ficam ligadas aos assuntos e podem ser verificadas a qualquer momento.</p></div><div className="account"><span className="avatar">{state.user.email.charAt(0).toUpperCase()}</span><div><strong>{state.user.email.split("@")[0]}</strong><small>{state.user.email}</small></div><button title="Sair" onClick={async () => { if (!leaveReview()) return; await post("/api/auth/logout", {}); setState(null); }}>↗</button></div></div>
+      <nav aria-label="Navegação principal">{nav(views.slice(0,5))}</nav>
+      {project&&<ProjectTree key={project.id} nodes={nodes} selected={view==="topic"?topicId:""} go={go} edit={()=>navigate("structure")}/>}
+      <div className="rail-end"><details open={views.slice(5).some(v=>v.id===view)}><summary><Settings2 size={17}/>Ferramentas e ajustes</summary>{nav(views.slice(5))}</details>
+      <div className="account"><span className="avatar">{state.user.email.charAt(0).toUpperCase()}</span><div><strong>{state.user.email.split("@")[0]}</strong><small>{state.user.email}</small></div><button title="Sair" onClick={async()=>{if(!leaveReview())return;await post("/api/auth/logout",{});refreshId.current++;setState(null);setMenu(false);setView("home");}}><LogOut size={16}/></button></div></div>
     </aside>
-
     <main className="main">
-      <header className="topbar"><div className="breadcrumb">Projetos <span>/</span> {project?.name || "Novo projeto"}</div><div className="top-actions"><span className="privacy-pill">● Acesso restrito</span>{project && !showCreateProject && view !== "sources" && <button className="button primary" onClick={() => { if (!leaveReview()) return; setView("sources"); setComposerFocus((value) => value + 1); }}>＋ Escrever atualização</button>}</div></header>
+      <header className="topbar">
+        <button aria-label="Abrir navegação" aria-expanded={menu} className="mobile-toggle" onClick={()=>setMenu(true)}><Menu/></button>
+        <div className="breadcrumb">{project?.name||"Organizador"} <span>/</span> {showCreateProject?"Novo projeto":view==="topic"?focus?.title:views.find(v=>v.id===view)?.label}</div>
+        {project&&!showCreateProject&&<div className="top-actions">
+          <button className="memory-trigger" onClick={()=>setMemory("")} aria-label="Pesquisar na memória"><Search size={17}/><span>Pesquisar</span><kbd>Ctrl K</kbd></button>
+          <button className="button primary" onClick={()=>{if(!leaveReview())return;setSourceFocus("");setView("sources");setComposerFocus(v=>v+1);}}><Plus size={16}/>Registrar</button></div>}
+      </header>
+      {memory!==null&&project&&project.id===projectId&&<MemoryDialog key={"memory-"+project.id} projectId={project.id} initial={memory.text} relatedId={memory.relatedId} close={()=>setMemory(null)} ask={()=>{setMemory(null);navigate("brain");}} select={hit=>{
+        setMemory(null);
+        const item=items.find(i=>i.id===hit.item_id);
+        if(item)void openItem(item);
+        else if(hit.node_id&&hit.kind!=="fonte")go(hit.node_id);
+        else if(hit.kind==="fonte"){if(!leaveReview())return;setComposerFocus(0);setSourceFocus(hit.id);setView("sources");}
+        else {
+          if(!leaveReview())return;
+          setView("context");
+          requestAnimationFrame(()=>document.getElementById("context-"+hit.id)?.scrollIntoView({block:"center"}));
+        }
+      }}/>}
       {error && <div className="alert error" role="alert">{error}<button onClick={() => setError("")}>×</button></div>}
       {notice && <div className="alert success" role="status">{notice}<button onClick={() => setNotice("")}>×</button></div>}
-      {!project || showCreateProject ? <CreateProject key={showCreateProject?"new":"first"} projects={state.projects} currentProjectId={projectId} onCancel={project?()=>setShowCreateProject(false):undefined} onCreated={(id) => chooseProject(id)} setBusy={setBusy} busy={busy} setError={setError} /> : <div className="content">
+      {!project || showCreateProject ? <CreateProject key={showCreateProject?"new":"first"} projects={state.projects} currentProjectId={projectId} onCancel={project?()=>setShowCreateProject(false):undefined} onCreated={(id) => chooseProject(id)} setBusy={setBusy} busy={busy} setError={setError} /> : project.id!==projectId ? <p role="status">Abrindo projeto…</p> : <div className="content" key={project.id}>
+        {view==="home"&&<ProjectHome project={project} items={items} paths={paths} open={openItem} report={()=>navigate("overview")} search={()=>setMemory("")} go={go}>
+          <FollowUpPanel items={items} options={paths} onOpen={openItem}/>
+        </ProjectHome>}
+        {view==="topic"&&(focus?<TopicSpace key={focus.id} node={focus} nodes={nodes} path={paths.find(p=>p.id===focus.id)?.label||focus.title} items={items} open={openItem} search={setMemory} go={go}
+          synthesis={focusedSummary&&<details className="brief-details"><summary>Ver síntese do tópico</summary>
+            <TopicSynthesis value={focusedSummary} isMainSection={!focus.parent_id} onRetry={async()=>{await post(`/api/projects/${project.id}/topics/${focus.id}/summary/retry`,{});await refresh(projectId);}}/>
+          </details>}>
+          <TopicQuickUpdate projectId={projectId} node={focus} onRefresh={()=>refresh(projectId)}/>
+        </TopicSpace>:<p>Tópico indisponível. Escolha outro na estrutura.</p>)}
         {view === "brain" && project.id === projectId && <SecondBrainView key={projectId} projectId={projectId} onOpenSource={(source) => { const item = items.find(i => i.id === source.item_id); if(item) void openItem(item); else setView(source.kind === "estrutura" ? "structure" : source.kind === "tarefa" ? "tasks" : source.node_id ? "overview" : source.kind === "contexto" ? "context" : source.kind === "fonte" ? "sources" : "items"); }} />}
         {view === "tasks" && project.id === projectId && <TasksView key={projectId} projectId={projectId} owner={project.role === "owner"} />}
         {view === "overview" && <LivingReportView project={project} items={items} nodes={nodes} topicSummaries={state.topicSummaries || []} executiveSummaries={state.executiveSummaries || []} syncedAt={syncedAt} onRefresh={() => refresh(projectId)} onOpen={openItem} onCompose={() => { setView("sources"); setComposerFocus((value) => value + 1); }} />}
         {view === "items" && <ItemsView items={items} nodes={nodes} onOpen={openItem} onManual={() => setShowManual(true)} />}
         {view === "organize" && <OrganizeView projectId={projectId} items={items} nodes={nodes} sources={sources} sourceId={reviewSourceId} onSourceChange={setReviewSourceId} onDirtyChange={setReviewDirty} onRefresh={after} onOpen={openItem} setError={setError} />}
-        {view === "sources" && <SourcesView sources={sources} projectId={projectId} onRefresh={after} onReview={(id) => { setReviewSourceId(id); setView("organize"); }} setError={setError} focusSignal={composerFocus} />}
+        {view === "sources" && <SourcesView sources={sources} projectId={projectId} onRefresh={after} onReview={(id) => { setReviewSourceId(id); setView("organize"); }} setError={setError} focusSignal={composerFocus} target={sourceFocus} />}
         {view === "context" && <ContextView key={projectId} entries={state.contextEntries || []} projectId={projectId} owner={project.role === "owner"} onRefresh={after} setError={setError} />}
         {view === "structure" && <StructureView nodes={nodes} projectId={projectId} owner={project.role === "owner"} onRefresh={after} setError={setError} />}
         {view === "people" && <PeopleView members={state.members || []} invitations={state.invitations || []} projectId={projectId} owner={project.role === "owner"} onRefresh={after} setError={setError} />}
@@ -347,7 +405,7 @@ function TopicBrief({ items, open }: { items: Item[]; open: (item: Item) => void
     <div><button onClick={() => open(item)}>{item.title}</button> <Status item={item} />
       {!!item.attention && <span className="live-attention">Ponto de atenção</span>}</div>
     <p>{briefText(item.summary || item.latest_update || "", 32)}</p>
-    <small>{[item.location, item.responsible, item.due_date && "Prazo " + date(item.due_date), "Atualizado em " + date(item.updated_at)].filter(Boolean).join(" · ")}</small>
+    <small>{[item.location, item.responsible, item.due_date && "Prazo " + date(item.due_date+"T12:00:00"), "Atualizado em " + date(item.updated_at)].filter(Boolean).join(" · ")}</small>
   </div>;
   const more = ordered.slice(visible.length);
   return <>{visible.map(row)}{more.length > 0 && <details className="brief-details">
@@ -661,7 +719,7 @@ export function OrganizeView({ projectId, items, nodes, sources, sourceId, onSou
   </div>;
 }
 
-function SourcesView({ sources, projectId, onRefresh, onReview, setError, focusSignal }: { sources: Source[]; projectId: string; onRefresh: (message?: string) => Promise<void>; onReview: (sourceId: string) => void; setError: (value: string) => void; focusSignal: number }) {
+function SourcesView({ sources, projectId, onRefresh, onReview, setError, focusSignal, target }: { target:string; sources: Source[]; projectId: string; onRefresh: (message?: string) => Promise<void>; onReview: (sourceId: string) => void; setError: (value: string) => void; focusSignal: number }) {
   const [body, setBody] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [sending, setSending] = useState(false);
@@ -673,7 +731,11 @@ function SourcesView({ sources, projectId, onRefresh, onReview, setError, focusS
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { if (focusSignal) textRef.current?.focus(); }, [focusSignal]);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [sources.length, pending]);
+  useEffect(() => {
+    const record=target && !pending ? document.getElementById("record-"+target) : null;
+    if(record)record.scrollIntoView({block:"center"});
+    else endRef.current?.scrollIntoView({block:"end"});
+  }, [sources.length,pending,target]);
 
   async function send() {
     const message = body.trim();
@@ -720,7 +782,7 @@ function SourcesView({ sources, projectId, onRefresh, onReview, setError, focusS
       {sources.slice().reverse().map((source) => {
         const isExpanded = expanded.includes(source.id);
         const longBody = source.body && source.body.length > 1800;
-        return <article className="chat-message" key={source.id}>
+        return <article id={"record-"+source.id} className="chat-message" data-target={source.id===target} key={source.id}>
           <span className="chat-avatar">{source.kind === "file" ? "▧" : "≡"}</span>
           <div className="chat-bubble">
             <div className="chat-meta"><strong className="chat-author">{source.author_email || "Participante"}</strong><time>{date(source.created_at)}</time><span className={`source-state ${source.analysis_status}`}>{source.analysis_status === "completed" ? `Analisado · ${source.topic_count || 0} assunto(s)` : source.analysis_status === "needs_key" ? "IA pendente" : source.analysis_status === "failed" ? "Falha na análise" : source.analysis_status === "manual" ? "Manual" : "Analisando"}</span></div>
@@ -842,7 +904,7 @@ function ContextView({ entries, projectId, owner, onRefresh, setError }: { entri
     <form className="panel context-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}><label htmlFor="project-context-text">Adicionar informação ao contexto</label><textarea id="project-context-text" rows={5} value={body} onChange={(event) => setBody(event.target.value)} maxLength={30000} placeholder="Ex.: O contrato de fornecimento dos reatores de Ourolândia foi fechado com a fabricante X. Maria será a interlocutora técnica." /><div className="context-composer-actions"><input ref={fileRef} type="file" accept=".pdf,.docx,.txt,.md" hidden onChange={(event) => setFile(event.target.files?.[0] || null)} /><button type="button" className="button secondary" onClick={() => fileRef.current?.click()}>＋ Anexar documento</button>{file && <span className="context-attachment">▧ {file.name}<button type="button" onClick={() => { setFile(null); if (fileRef.current) fileRef.current.value = ""; }} aria-label="Remover anexo">×</button></span>}<button className="button primary" disabled={saving || (!body.trim() && !file)}>{saving ? "Salvando..." : "Adicionar ao contexto"}</button></div><small>PDF com texto selecionável, DOCX, TXT ou Markdown · até 5 MB. Cada acréscimo fica registrado com data e autor.</small></form>
     <div className="context-list-heading"><h2>Histórico do contexto</h2>{entries.some((entry) => entry.archived) && <label><input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} /> Mostrar arquivados</label>}</div>
     {!visible.length && <div className="panel"><Empty icon="✦" title="Ainda não há contexto registrado" text="Escreva uma informação ou anexe um documento para ajudar a IA a interpretar o projeto." /></div>}
-    <div className="context-list">{visible.map((entry) => <article className={`panel context-card${entry.archived ? " archived" : ""}`} key={entry.id}><div className="context-card-top"><div><strong>{entry.title}</strong><small>{dateTime(entry.created_at)} · {entry.author_email || "Participante"}{entry.archived ? " · Arquivado" : ""}</small></div>{owner && <button type="button" disabled={workingId === entry.id} onClick={() => void archive(entry)}>{workingId === entry.id ? "Salvando..." : entry.archived ? "Reativar" : "Arquivar"}</button>}</div>{entry.body && <p>{entry.body.length > 650 && !expanded.includes(entry.id) ? `${entry.body.slice(0, 650)}…` : entry.body}</p>}{entry.file_name && <a href={`/api/projects/${projectId}/context/${entry.id}/file`} className="context-file">▧ {entry.file_name} · Baixar</a>}{entry.file_name && <p className="context-excerpt">{expanded.includes(entry.id) ? fullText[entry.id] || "Carregando texto do documento..." : `${entry.excerpt || ""}${entry.excerpt?.length >= 1200 ? "…" : ""}`}</p>}{(entry.file_name || entry.body.length > 650) && <button type="button" className="context-expand" onClick={() => void toggle(entry)}>{expanded.includes(entry.id) ? "Mostrar menos" : "Ler conteúdo completo"}</button>}</article>)}</div>
+    <div className="context-list">{visible.map((entry) => <article id={"context-"+entry.id} className={`panel context-card${entry.archived ? " archived" : ""}`} key={entry.id}><div className="context-card-top"><div><strong>{entry.title}</strong><small>{dateTime(entry.created_at)} · {entry.author_email || "Participante"}{entry.archived ? " · Arquivado" : ""}</small></div>{owner && <button type="button" disabled={workingId === entry.id} onClick={() => void archive(entry)}>{workingId === entry.id ? "Salvando..." : entry.archived ? "Reativar" : "Arquivar"}</button>}</div>{entry.body && <p>{entry.body.length > 650 && !expanded.includes(entry.id) ? `${entry.body.slice(0, 650)}…` : entry.body}</p>}{entry.file_name && <a href={`/api/projects/${projectId}/context/${entry.id}/file`} className="context-file">▧ {entry.file_name} · Baixar</a>}{entry.file_name && <p className="context-excerpt">{expanded.includes(entry.id) ? fullText[entry.id] || "Carregando texto do documento..." : `${entry.excerpt || ""}${entry.excerpt?.length >= 1200 ? "…" : ""}`}</p>}{(entry.file_name || entry.body.length > 650) && <button type="button" className="context-expand" onClick={() => void toggle(entry)}>{expanded.includes(entry.id) ? "Mostrar menos" : "Ler conteúdo completo"}</button>}</article>)}</div>
   </div>;
 }
 

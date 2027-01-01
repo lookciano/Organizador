@@ -83,9 +83,9 @@ export async function loadKnowledge(projectId, database = db()) {
   const warnings = [];
   const limits = [1000,5000,200,200,300,300];
   const queries = [
-    'SELECT id,title,summary,location,supplier,responsible,status,due_date,updated_at FROM items WHERE project_id=? ORDER BY updated_at DESC,id DESC LIMIT 1001',
-    'SELECT u.id,u.item_id,u.summary,u.evidence,u.created_at,i.title,i.location FROM item_updates u JOIN items i ON i.id=u.item_id WHERE i.project_id=? ORDER BY u.created_at DESC,u.id DESC LIMIT 5001',
-    'SELECT id,title,body,content_type,OCTET_LENGTH(file_data) AS file_bytes,created_at FROM sources WHERE project_id=? ORDER BY created_at DESC,id DESC LIMIT 201',
+    'SELECT id,node_id,title,summary,location,supplier,responsible,status,due_date,updated_at FROM items WHERE project_id=? ORDER BY updated_at DESC,id DESC LIMIT 1001',
+    'SELECT u.id,u.item_id,u.summary,u.evidence,u.created_at,i.node_id,i.title,i.location FROM item_updates u JOIN items i ON i.id=u.item_id WHERE i.project_id=? ORDER BY u.created_at DESC,u.id DESC LIMIT 5001',
+    'SELECT s.id,s.title,s.body,s.content_type,t.node_id,OCTET_LENGTH(s.file_data) AS file_bytes,s.created_at FROM sources s LEFT JOIN source_targets t ON t.source_id=s.id AND t.project_id=s.project_id WHERE s.project_id=? ORDER BY s.created_at DESC,s.id DESC LIMIT 201',
     'SELECT id,title,body,extracted_text,created_at FROM project_context_entries WHERE project_id=? AND archived=0 ORDER BY created_at DESC,id DESC LIMIT 201',
     'SELECT s.node_id,s.summary,s.important_change,s.generated_at,s.analysis_status,n.title,n.parent_id FROM topic_summaries s JOIN structure_nodes n ON n.id=s.node_id AND n.project_id=s.project_id WHERE s.project_id=? AND n.archived=0 AND s.summary<>\'\' ORDER BY n.parent_id IS NULL DESC,s.generated_at DESC,s.node_id LIMIT 301',
     'SELECT s.node_id,s.summary,s.generated_at,s.analysis_status,n.title,n.parent_id FROM topic_executive_summaries s JOIN structure_nodes n ON n.id=s.node_id AND n.project_id=s.project_id WHERE s.project_id=? AND n.archived=0 AND s.summary<>\'\' ORDER BY n.parent_id IS NULL DESC,s.generated_at DESC,s.node_id LIMIT 301',
@@ -101,8 +101,8 @@ export async function loadKnowledge(projectId, database = db()) {
     add({kind,id:row.node_id,node_id:row.node_id,parent_id:row.parent_id,title:row.title,created_at:row.generated_at,text:[row.summary,row.important_change && `Mudança relevante: ${row.important_change}`].filter(Boolean).join('\n\n')});
     if(row.analysis_status !== 'completed') warnings.push('Há sínteses ou resumos em atualização. A consulta utiliza a última versão salva e sua data de geração.');
   }
-  for(const row of sets[0]) add({kind:'assunto',id:row.id,item_id:row.id,title:row.title,created_at:row.updated_at,text:`Estado atual registrado: ${row.summary}\nLocal: ${row.location}\nFornecedor: ${row.supplier}\nResponsável: ${row.responsible}\nStatus: ${row.status}\nPrazo registrado: ${row.due_date || 'não informado'}`});
-  for(const row of sets[1]) add({kind:'historico',id:row.id,item_id:row.item_id,title:`Histórico — ${row.title}`,created_at:row.created_at,text:`Local do assunto: ${row.location}\nRegistro histórico: ${row.summary}\nEvidência: ${row.evidence}`});
+  for(const row of sets[0]) add({kind:'assunto',id:row.id,item_id:row.id,node_id:row.node_id,title:row.title,created_at:row.updated_at,text:`Estado atual registrado: ${row.summary}\nLocal: ${row.location}\nFornecedor: ${row.supplier}\nResponsável: ${row.responsible}\nStatus: ${row.status}\nPrazo registrado: ${row.due_date || 'não informado'}`});
+  for(const row of sets[1]) add({kind:'historico',id:row.id,item_id:row.item_id,node_id:row.node_id,title:`Histórico — ${row.title}`,created_at:row.created_at,text:`Local do assunto: ${row.location}\nRegistro histórico: ${row.summary}\nEvidência: ${row.evidence}`});
   for(const row of sets[3]) add({kind:'contexto',id:row.id,title:row.title,created_at:row.created_at,text:[row.body,row.extracted_text].filter(Boolean).join('\n\n')});
   for(const row of sets[2]) {
     let extracted = '';
@@ -116,7 +116,7 @@ export async function loadKnowledge(projectId, database = db()) {
         if(!extracted) warnings.push('Um ou mais anexos não possuem texto legível; imagens e PDFs digitalizados dependem dos registros previamente analisados.');
       }
     }
-    add({kind:'fonte',id:row.id,title:row.title,created_at:row.created_at,text:[row.body,extracted].filter(Boolean).join('\n\n')});
+    add({kind:'fonte',id:row.id,node_id:row.node_id,title:row.title,created_at:row.created_at,text:[row.body,extracted].filter(Boolean).join('\n\n')});
   }
   return {documents,warnings:[...new Set(warnings)]};
 }

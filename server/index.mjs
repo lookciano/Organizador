@@ -452,7 +452,7 @@ async function processSource(sourceId, projectId) {
   }
   try {
     if (source.target_node_id && !nodes.length) throw new Error('O tópico escolhido não está mais disponível');
-    let extracted = await extractItems({ source: { projectName: source.project_name, title: source.title, body: source.body, fileData: source.file_data, contentType: source.content_type, fileName: source.file_name }, nodes, existingItems, preferredNodeId: source.target_node_id, contextEntries });
+    let extracted = await extractItems({ source: { projectId, projectName: source.project_name, title: source.title, body: source.body, fileData: source.file_data, contentType: source.content_type, fileName: source.file_name }, nodes, existingItems, preferredNodeId: source.target_node_id, contextEntries });
     if (source.target_node_id && !extracted.length) {
       extracted = [{ existingItemId: '', nodeId: source.target_node_id, title: text(source.body.split(/\r?\n/)[0], 120) || `Atualização em ${nodes.at(-1).title}`, summary: text(source.body, 5000), location: '', discipline: '', supplier: '', responsible: '', status: 'informativo', dueDate: '', attention: false, confidence: 0.5, evidence: text(source.body, 2000) }];
     }

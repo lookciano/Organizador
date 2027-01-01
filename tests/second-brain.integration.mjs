@@ -253,6 +253,18 @@ test('PR #1: TiDB migration, authorization and regression', { skip: !target, tim
     const result=await transport.sendMail({from:'noreply@example.invalid',to:'member@example.invalid',subject:'Convite para Projeto teste',text:'Convite sintético para teste local.'});
     assert.deepEqual(result.envelope.to,['member@example.invalid']); assert.match(result.message.toString(),/Subject: Convite/);
   });
+  await t.test('semantic memory compares only authorized project records without sending them to a provider',async()=>{
+    const url='/api/projects/project-a/memory/search';
+    const body={query:'Teste'};
+    for(const [user,status] of [['',401],['owner-b',403]]) assert.equal((await request(url,{method:'POST',body,user})).status,status);
+    assert.equal((await request(url,{method:'POST',body,requestOrigin:'https://untrusted.example.invalid'})).status,403);
+    const result=await request(url,{method:'POST',body,user:'member-a'});
+    assert.equal(result.status,200);
+    assert.equal(result.data.semantic,true);
+    const ids=result.data.results.map(hit=>hit.id);
+    for(const id of ['item-a','source-a','context-a','update-a'])assert.ok(ids.includes(id),id);
+    assert.ok(ids.every(id=>!id.endsWith('-b')&&id!=='context-archived'));
+  });
   await t.test('raw items alone are not evidence for a living report answer', async () => {
     const result=await request('/api/projects/project-a/knowledge/ask',{method:'POST',body:{question:'me fala tudo sobre o cubículo de Ceara Mirim'}});
     assert.equal(result.status,200);assert.equal(result.data.status,'no_evidence');
