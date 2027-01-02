@@ -503,3 +503,17 @@ test('current brief filters by site, keeps all blockers and exposes original sep
  await act(()=>document.querySelector('.brief-original').click());
  assert.match(document.body.textContent,/Histórico preservado/);
 });
+
+test('report search combines equipment aliases, accent-free locations and complete equipment codes',async t=>{
+ const items=['QD-17','QD-170'].map((code,i)=>({...followItem,id:String(i),title:'Transformador '+code,location:'Ourolândia II',status:'concluido'}));
+ await mount(t,async()=>reply({updates:[]}),LivingReportView,{project:{id:'p',name:'Teste'},nodes:[{id:'mount',title:'Equipamentos'}],items,topicSummaries:[],executiveSummaries:[],syncedAt:new Date().toISOString()});
+ const query=document.querySelector('input[aria-label="Buscar nos assuntos"]');
+ await input(query,'trafo QD17 ourolandia');
+ const list=document.querySelector('.brief-overview ul');
+ assert.match(list.textContent,/QD-17/);
+ assert.doesNotMatch(list.textContent,/QD-170/);
+ await input(query,'QD 170');
+ assert.match(document.querySelector('.brief-overview ul').textContent,/QD-170/);
+ await act(()=>document.querySelector('.brief-tools button').click());
+ assert.equal(query.value,'');
+});

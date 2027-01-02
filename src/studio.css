@@ -170,7 +170,7 @@ kbd{background:#f4f6f4;font:11px Inter;border:1px solid var(--line);border-radiu
 .report-review button{margin:4px;white-space:normal}
 .living-report .brief-overview li p{margin:4px 0}
 .living-report .brief-overview{order:0}
-.living-report:is([data-mode="Executiva"],[data-mode="Gerencial"]) .follow-up{display:none}
+
 @media print{
  .living-report .report-review,.living-report .station-checks,.living-report .follow-up,.living-report .brief-tabs,.living-report .brief-switch,.brief-overview details{display:none!important}
  .living-report .brief-overview li{break-inside:avoid}
@@ -195,3 +195,21 @@ kbd{background:#f4f6f4;font:11px Inter;border:1px solid var(--line);border-radiu
 .saved-executive{margin:6px 0}
 @media(max-width:620px){.current-toolbar select,.report-place select{width:100%}.current-site article{padding:10px 2px}}
 @media print{.current-site button,.current-toolbar select,.report-place select,.brief-original,.saved-executive,.current-brief>button{display:none!important}}
+
+.living-report .mode-selector{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:4px;background:#e4eeea;border-radius:13px;margin:16px 0 6px}
+.mode-selector button{display:flex;justify-content:center;align-items:center;gap:7px;border-radius:10px;padding:11px 4px;background:transparent}
+.mode-selector button[aria-pressed=true]{background:#145e4c;box-shadow:0 2px 4px #13382b1a}
+.mode-hint{margin:0 4px 18px;color:#48645c;font-size:13px}
+.follow-up>summary{cursor:pointer;color:#68420b;font-weight:650}
+.follow-up>summary span{font-size:13px;background:#f6e4bf;padding:2px 9px;border-radius:12px}
+.brief-tools,.brief-search{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.brief-tools{margin:12px 0}
+.brief-search{flex:1 1 280px;min-width:0;flex-wrap:nowrap;padding:0 12px;border:1px solid #c6d8d0;background:#f9fbfa;color:#476d62;border-radius:10px}
+.brief-search:focus-within{outline:2px solid #15745a}
+.brief-search input[type=search]{flex:1;min-width:0;width:100%;border:none;background:transparent;outline:none;box-shadow:none;padding:10px 0;font:inherit;font-size:14px}
+.brief-tools .report-place{min-width:0}
+.brief-tools .report-place select{max-width:min(260px,100%)}
+.living-report .brief-overview li{padding:15px 0}
+.living-report .brief-overview li p{max-width:85ch;line-height:1.55;margin:6px 0}
+@media(max-width:680px){.living-report .mode-selector{grid-template-columns:1fr 1fr}.brief-tools .report-place{flex:auto}}
+@media print{.living-report .mode-selector,.mode-hint,.brief-tools{display:none!important}}

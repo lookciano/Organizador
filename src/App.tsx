@@ -512,14 +512,28 @@ function FollowUpPanel({items, options, onOpen,links}: {
     <p>{reasons.join(" ")}</p>
     {related.length > 0 && <div>Comparar com {related.map(link)}</div>}
   </li>;
-  return <section className="follow-up" aria-label="Acompanhamento proativo">
-    <h2>O que precisa de revisão <span>{alerts.length}</span></h2>
+  return <details className="follow-up" aria-label="Acompanhamento proativo">
+    <summary>O que precisa de revisão <span>{alerts.length}</span></summary>
     <ul>{alerts.slice(0,3).map(row)}</ul>
     {alerts.length > 3 && <details className="brief-details">
       <summary>Ver mais avisos ({alerts.length - 3})</summary>
       <ul>{alerts.slice(3).map(row)}</ul>
     </details>}
-  </section>;
+  </details>;
+}
+
+const reportModes = [
+  {label:"Executiva", icon:LayoutDashboard, hint:"Prioridades e bloqueios do projeto"},
+  {label:"Gerencial", icon:Layers, hint:"Assuntos agrupados por subestação"},
+  {label:"Por caixa", icon:Library, hint:"Sínteses e atualizações na ordem da estrutura"},
+  {label:"Analítica", icon:BookOpen, hint:"Relatório completo com acesso às fontes"},
+];
+
+function searchTerms(value:string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
+    .replace(/\b([a-z]{1,4})[-_ ]+(\d+[a-z]?)\b/g,"$1$2")
+    .replace(/\b(?:trafos?|transformadores)\b/g,"transformador")
+    .match(/[a-z0-9]+/g) || [];
 }
 
 export function LivingReportView({ target, project, items, nodes, topicSummaries, executiveSummaries, syncedAt, onRefresh, onOpen, onCompose,links,decisions=[] }: {
@@ -541,12 +555,14 @@ export function LivingReportView({ target, project, items, nodes, topicSummaries
   const [refreshing, setRefreshing] = useState(false);
   const [mode,setMode]=useState("Executiva");
   const [place,setPlace]=useState("");
+  const [search,setSearch]=useState("");
   const full=mode==="Analítica";
   const [filter, setFilter] = useState("Destaques");
   const [expandedHistoryNodes, setExpandedHistoryNodes] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     setPlace("");
+    setSearch("");
     setMode(target?"Por caixa":"Executiva");
     setFilter("Destaques");
     setExpandedHistoryNodes(new Set());
@@ -642,7 +658,14 @@ export function LivingReportView({ target, project, items, nodes, topicSummaries
   const byItem=new Map(items.map(i=>[i.id,i]));
   const highlightsBySite=[...new Set(projected.map(site))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
   const selectedPlace=highlightsBySite.includes(place)?place:"";
-  const ranked=projected.filter(i=>!selectedPlace||site(i)===selectedPlace).filter(views[filter]).sort(filter==="Últimos 7 dias"
+  const terms=searchTerms(search);
+  const matches=(item:Item)=>{
+    if(!terms.length)return true;
+    const words=searchTerms([item.title,site(item),stationPaths.get(item.node_id||""),item.supplier,
+      item.responsible,item.discipline,item.summary].join(" | "));
+    return terms.every(term=>words.some(word=>/\d/.test(term)?word===term:word.startsWith(term)));
+  };
+  const ranked=projected.filter(i=>!selectedPlace||site(i)===selectedPlace).filter(views[filter]).filter(matches).sort(filter==="Últimos 7 dias"
     ? (a,b)=>b.updated_at.localeCompare(a.updated_at)
     : (a,b)=>Number(b.status==="bloqueado")-Number(a.status==="bloqueado")||byPriority(a,b));
   const highlights=filter==="Destaques"?diversify(ranked):ranked;
@@ -718,7 +741,10 @@ export function LivingReportView({ target, project, items, nodes, topicSummaries
   return <div className="living-report" data-mode={mode}>
     <header className="living-header"><div><div className="eyebrow">RELATÓRIO VIVO · {mode.toUpperCase()}</div><h1>{project.name}</h1><p>{project.description || "Acompanhe todos os tópicos do projeto, as pendências e o que mudou em cada assunto."}</p><small>Sincronizado em {dateTime(syncedAt)} · Atualização automática</small>{queuedSummaries + processingSummaries > 0 && <div className="report-summary-progress">Sínteses: {completedSummaries} concluídas · {processingSummaries} em análise · {queuedSummaries} na fila. O relatório anterior permanece disponível durante a atualização.</div>}</div><div className="living-header-actions"><button className="button secondary" disabled={refreshing} onClick={async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } }}>{refreshing ? "Atualizando..." : "↻ Atualizar agora"}</button><button className="button secondary" onClick={() => printReport("Relatório Vivo - " + project.name)}>Imprimir / PDF ↗</button></div></header>
     <div className="living-summary" aria-label="Indicadores das fichas originais"><span><strong>{items.length}</strong> fichas originais</span><span><strong>{openCount}</strong> em acompanhamento</span><span className={overdueCount ? "urgent" : ""}><strong>{overdueCount}</strong> atrasados</span><span className={attentionCount ? "urgent" : ""}><strong>{attentionCount}</strong> pontos de atenção</span>{unclassified.length > 0 && <a href="#topico-sem-categoria" onClick={()=>setMode("Por caixa")} className="category-summary"><strong>{unclassified.length}</strong> aguardando tópico</a>}<span><strong>{emptyLeafCount}</strong> tópicos sem registro</span></div>
-    <div className="brief-tabs mode-selector">{["Executiva","Gerencial","Por caixa","Analítica"].map(m=><button key={m} aria-pressed={mode===m} onClick={()=>setMode(m)}>{m}</button>)}</div>
+    <div className="brief-tabs mode-selector" role="group" aria-label="Modo de leitura">
+      {reportModes.map(({label,icon:Icon,hint})=><button type="button" key={label} title={hint} aria-pressed={mode===label} onClick={()=>setMode(label)}><Icon size={16} aria-hidden="true"/>{label}</button>)}
+    </div>
+    <p className="mode-hint">{reportModes.find(m=>m.label===mode)?.hint}</p>
     <ReportReview key={project.id} items={items} decisions={decisions} open={onOpen}
       scan={()=>api(`/api/projects/${project.id}/reconciliation`)}
       preview={sources=>post(`/api/projects/${project.id}/reconciliation/preview`,{sources})}
@@ -734,20 +760,27 @@ export function LivingReportView({ target, project, items, nodes, topicSummaries
     <FollowUpPanel links={links} items={items} options={options} onOpen={onOpen} />
     <section className="brief-overview" aria-label="Visão executiva">
       <h2>{mode==="Gerencial"?"Por subestação":"Visão executiva"}</h2>
-      {mode==="Executiva" && !selectedPlace && !decisions.length && filter === "Destaques" && latestChange && <p className="brief-change">
+      {mode==="Executiva" && !terms.length && !selectedPlace && !decisions.length && filter === "Destaques" && latestChange && <p className="brief-change">
         <a onClick={()=>setMode("Analítica")} href={`#topico-${latestChange.node_id}`}>Mudança relevante · {date(latestChange.generated_at)}</a>
         {" "}{briefText(latestChange.important_change, 24)}
       </p>}
+      <div className="brief-tools">
+        <label className="brief-search"><Search size={17} aria-hidden="true"/>
+          <input type="search" aria-label="Buscar nos assuntos" placeholder="Assunto, equipamento, local ou responsável" value={search}
+            onChange={e=>{setSearch(e.target.value);if(!search && e.target.value && filter==="Destaques")setFilter("Todos");}}/>
+        </label>
       {highlightsBySite.length>1&&<label className="report-place">Local <select value={selectedPlace} onChange={e=>setPlace(e.target.value)}>
         <option value="">Todos os locais</option>{highlightsBySite.map(name=><option key={name}>{name}</option>)}
       </select></label>}
+      {(search||selectedPlace||filter!=="Destaques")&&<button type="button" className="chat-link" onClick={()=>{setSearch("");setPlace("");setFilter("Destaques");}}>Limpar filtros</button>}
+      </div>
       <div className="brief-tabs">{Object.keys(views).map(label =>
         <button key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}>{label}</button>)}</div>
       {ranked.length>0&&<small>{mode==="Gerencial"?"Até três por local e todos os bloqueios em Destaques":`Exibindo ${Math.min(limit,ranked.length)} de ${ranked.length}`} · {filter}</small>}
       {mode==="Gerencial"&&ranked.length>0?[...stations].sort(([a],[b])=>a.localeCompare(b,"pt-BR")).map(([name,list])=>
         <section key={name}><h3>{name} · {list.length}</h3><ul>{list.slice(0,siteLimit(list)).map(highlight)}</ul>
           {list.length>siteLimit(list)&&<details className="brief-details"><summary>Mais {list.length-siteLimit(list)} nesta subestação</summary><ul>{list.slice(siteLimit(list)).map(highlight)}</ul></details>}</section>
-      ):highlights.length ? <ul>{highlights.slice(0, limit).map(highlight)}</ul> : <p>Sem assuntos nesta seleção.</p>}
+      ):highlights.length ? <ul>{highlights.slice(0, limit).map(highlight)}</ul> : <p>Nenhum assunto encontrado. Confira a busca e os filtros.</p>}
       {mode!=="Gerencial"&&highlights.length > limit && <details className="brief-details" key={filter}>
         <summary>Ver mais {highlights.length - limit} nesta seleção</summary><ul>{highlights.slice(limit).map(highlight)}</ul>
       </details>}
