@@ -260,6 +260,11 @@ test('living report opens concise, separates risks, and preserves full synthesis
  await mount(t,async url=>{if(String(url).endsWith('/history'))historyRequests++;return reply({updates:[]});},LivingReportView,props);
  assert.equal(historyRequests,0);
  const find=s=>document.querySelector(s);
+ assert.equal(find('.living-report').dataset.mode,'Por caixa');
+ assert.equal(find('#topico-child .live-section-number').textContent,'1.1');
+ assert.equal(find('#topico-child > .structure-digest').textContent,'Síntese integral.');
+ assert.equal(find('#topico-child details').open,false);
+ await act(()=>[...document.querySelectorAll('.mode-selector button')].find(b=>b.textContent==='Executiva').click());
  assert.match(find('.brief-change').textContent,/Prazo mudou/);
  assert.match(find('#topico-child > .brief-row').textContent,/Cubículos/);
  assert.equal(find('#topico-root > .brief-row'),null);
@@ -452,6 +457,7 @@ test('executive prioritizes blockers, excludes internal fields and allows review
  },LivingReportView,{project:{id:'p',name:'Teste'},nodes:[{id:'n',title:'Caixa'}],items,topicSummaries:[{node_id:'n',summary:'Resumo',analysis_status:'completed',important_change:'changed_item_id: abc'}],executiveSummaries:[],syncedAt:stamp,onRefresh:async()=>{}});
  const button=label=>[...document.querySelectorAll('button')].find(b=>b.textContent===label);
  assert.doesNotMatch(document.body.textContent,/changed_item_id/);
+ await act(()=>[...document.querySelectorAll('.mode-selector button')].find(b=>b.textContent==='Executiva').click());
  assert.match(document.querySelector('.brief-overview li').textContent,/Painel 5/);
  await act(()=>button('Gerencial').click());
  assert.equal(document.querySelectorAll('.brief-overview h3').length,2);
@@ -507,6 +513,7 @@ test('current brief filters by site, keeps all blockers and exposes original sep
 test('report search combines equipment aliases, accent-free locations and complete equipment codes',async t=>{
  const items=['QD-17','QD-170'].map((code,i)=>({...followItem,id:String(i),title:'Transformador '+code,location:'Ourolândia II',status:'concluido'}));
  await mount(t,async()=>reply({updates:[]}),LivingReportView,{project:{id:'p',name:'Teste'},nodes:[{id:'mount',title:'Equipamentos'}],items,topicSummaries:[],executiveSummaries:[],syncedAt:new Date().toISOString()});
+ await act(()=>[...document.querySelectorAll('.mode-selector button')].find(b=>b.textContent==='Executiva').click());
  const query=document.querySelector('input[aria-label="Buscar nos assuntos"]');
  await input(query,'trafo QD17 ourolandia');
  const list=document.querySelector('.brief-overview ul');
@@ -516,4 +523,27 @@ test('report search combines equipment aliases, accent-free locations and comple
  assert.match(document.querySelector('.brief-overview ul').textContent,/QD-170/);
  await act(()=>document.querySelector('.brief-tools button').click());
  assert.equal(query.value,'');
+});
+
+test('structure respects custom order, empty topics and confirmed revisions without fetching history',async t=>{
+ const stamp=new Date().toISOString();
+ const nodes=[{id:'empty',title:'Cabos',sort_order:3},{id:'main',title:'Reatores',sort_order:1},
+  {id:'site',title:'Pau Ferro',parent_id:'main'},{id:'other',title:'Cubículos',sort_order:2}];
+ const items=['site','other'].map(id=>({...followItem,id,node_id:id,updated_at:stamp}));
+ const saved={analysis_status:'completed',generated_at:stamp,summary:'Texto anterior'};
+ const brief=[{name:'Ourolândia',rows:[{ids:['other'],title:'Entrega',detail:'Recebida',priority:2,reviewed:true}]}];
+ let calls=0;
+ await mount(t,async()=>{calls++;return reply({updates:[]})},LivingReportView,{
+  project:{id:'p',name:'Teste'},nodes,items,syncedAt:stamp,
+  topicSummaries:[{...saved,node_id:'other',brief},{...saved,node_id:'site',summary:'Testes concluídos'}],
+  executiveSummaries:[{...saved,node_id:'main',summary:'Pau Ferro em operação'},{...saved,node_id:'other'}]});
+ const find=s=>document.querySelector(s);
+ assert.deepEqual([...document.querySelectorAll('.living-document .live-node')].map(n=>n.id),['topico-main','topico-site','topico-other','topico-empty']);
+ assert.equal(find('#topico-main > .structure-digest').textContent,'Pau Ferro em operação');
+ assert.equal(find('#topico-site > .structure-digest').textContent,'Testes concluídos');
+ assert.match(find('#topico-other > .structure-digest').textContent,/Ourolândia.*Recebida/);
+ assert.doesNotMatch(find('#topico-other > .structure-digest').textContent,/Texto anterior/);
+ assert.ok(find('#topico-empty .live-empty-topic'));
+ assert.equal(find('#topico-main time').dateTime,stamp);
+ assert.equal(calls,0);
 });

@@ -213,3 +213,37 @@ kbd{background:#f4f6f4;font:11px Inter;border:1px solid var(--line);border-radiu
 .living-report .brief-overview li p{max-width:85ch;line-height:1.55;margin:6px 0}
 @media(max-width:680px){.living-report .mode-selector{grid-template-columns:1fr 1fr}.brief-tools .report-place{flex:auto}}
 @media print{.living-report .mode-selector,.mode-hint,.brief-tools{display:none!important}}
+
+/* Leitura contínua na sequência da estrutura do projeto. */
+.report-options>summary{cursor:pointer;font-size:13px;color:#416459;margin:12px 0}
+.living-report:not([data-mode="Por caixa"])>.report-options>summary{display:none}
+.living-report[data-mode="Por caixa"]{max-width:1020px;margin-inline:auto}
+.living-report[data-mode="Por caixa"] :is(.living-header p,.mode-hint,.brief-overview,.brief-switch,.living-contents){display:none}
+.living-report[data-mode="Por caixa"] .living-layout{display:block}
+.living-report[data-mode="Por caixa"] .living-document{box-shadow:none;border-radius:8px;padding:clamp(16px,3vw,36px)}
+.living-report[data-mode="Por caixa"] .mode-selector{background:none;border-bottom:1px solid #dbe5e0;border-radius:0;padding:0;margin-bottom:0}
+.living-report[data-mode="Por caixa"] .mode-selector button{background:none;color:#52665e;box-shadow:none;border:0;border-radius:0;border-bottom:2px solid transparent}
+.living-report[data-mode="Por caixa"] .mode-selector button:is(:hover,[aria-pressed=true]){color:#086550;border-color:currentColor}
+.living-report[data-mode="Por caixa"] .live-node-heading{margin-bottom:7px;gap:10px;overflow-wrap:anywhere}
+.live-node-heading time{margin-left:auto;white-space:nowrap;font-size:12px;color:#587068;font-variant-numeric:tabular-nums}
+.living-report[data-mode="Por caixa"] .live-section-number{color:#217662;font-size:13px;white-space:nowrap}
+.living-report[data-mode="Por caixa"] .live-depth-1{padding:18px 0 0;margin:16px 0 0}
+.living-report[data-mode="Por caixa"] .live-depth-2{margin-bottom:0}
+.structure-digest{font-size:15px;line-height:1.62;white-space:pre-line;color:#324942;overflow-wrap:anywhere;margin:0 0 8px}
+.structure-digest>div+div{margin-top:8px}
+.structure-digest ul{padding-left:20px;margin:0}
+.structure-digest :is(small,em){color:#5a6d64}
+.living-report[data-mode="Por caixa"] .live-node>:is(.brief-details,.live-history-toggle){margin:0 16px 0 0;font-size:12px;vertical-align:baseline;color:#406c60}
+.living-report[data-mode="Por caixa"] .brief-details:not([open]){display:inline-block}
+.living-report[data-mode="Por caixa"] .brief-details>summary{cursor:pointer;font-weight:500;color:#406c60}
+.living-report[data-mode="Por caixa"] .brief-details>summary:hover{text-decoration:underline}
+@media(max-width:560px){
+ .living-report[data-mode="Por caixa"] .live-node-heading{flex-wrap:wrap;gap:6px}
+ .living-report[data-mode="Por caixa"] .live-node-heading>div{flex:1;min-width:105px}
+ .living-report[data-mode="Por caixa"] .live-node-heading h2{font-size:19px}
+ .living-report[data-mode="Por caixa"] .live-depth-2{padding-left:7px}
+}
+@media print{
+ .report-options,.living-report[data-mode="Por caixa"] .brief-details{display:none!important}
+ .structure-digest li{break-inside:avoid}
+}
