@@ -247,3 +247,7 @@ kbd{background:#f4f6f4;font:11px Inter;border:1px solid var(--line);border-radiu
  .report-options,.living-report[data-mode="Por caixa"] .brief-details{display:none!important}
  .structure-digest li{break-inside:avoid}
 }
+
+.studio .rail button.development-project{display:flex;align-items:center;gap:9px;flex-shrink:0;width:100%;border:1px solid #b8dcd0;border-radius:9px;background:#e8f5ef;color:#155d4e;padding:10px 11px;text-align:left;font-size:13px;line-height:1.4;font-weight:600;white-space:normal}
+.studio .rail button.development-project:hover{background:#d9ede4}
+.studio .rail button.development-project svg{flex-shrink:0}

@@ -20,7 +20,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { db, createProject, initializeDatabase } from './db.mjs';
-import { suggestReportText, analyzeProjectMatrix, classifyNode, extractItems, structurePaths } from './ai.mjs';
+import { registerReport } from "../relatorio-vivo/routes.mjs";
+import { requestAnalysis, suggestReportText, analyzeProjectMatrix, classifyNode, extractItems, structurePaths } from './ai.mjs';
 import { extractFileText, MAX_SOURCE_TEXT } from './file-text.mjs';
 import { prepareTopicSummaries, refreshTopicSummariesForProject, retryTopicSummary } from './topic-summaries.mjs';
 import { prepareExecutiveSummaries, retryExecutiveSummary, resumeExecutiveSummaries } from './executive-summaries.mjs';
@@ -123,6 +124,7 @@ async function membership(req, res, next) {
   } catch (error) { next(error); }
 }
 
+registerReport(app, { db, requireUser, run, analyze: requestAnalysis });
 registerSecondBrainRoutes(app, requireUser, membership, run);
 registerAssistant(app,requireUser,membership,run,updateTopicSummaries);
 app.post('/api/projects/:projectId/connections',requireUser,membership,run(async(req,res)=>{

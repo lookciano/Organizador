@@ -1,0 +1,56 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {gzipSync} from 'node:zlib'
+import express from 'express'
+import {once} from 'node:events'
+import {registerReport,loadReport} from '../relatorio-vivo/routes.mjs'
+
+const template={projects:[{site:'Teste',code:'SE T',lot:'GS I',groups:{CIV:[[1,'Estrutura']]}}],disciplines:{CIV:'Civil'},lots:{'GS I':'GS1'},ties:{}}
+const env={REPORT_STRUCTURE_GZ:gzipSync(JSON.stringify(template)).toString('base64'),BOOTSTRAP_EMAIL:'admin@example.invalid',OPENROUTER_API_KEY:'mock'}
+test('template e módulo do navegador',()=>{
+ const report=loadReport(env.REPORT_STRUCTURE_GZ)
+ assert.equal(report.tree.projectNodes['6.T.CIV.1'].site,'Teste')
+ new Function(report.html.split('<script type=module>')[1].split('</script>')[0])
+})
+test('acesso, contexto, histórico, correção e disputa de versões',async t=>{
+ const app=express(),rows=[]
+ app.use(express.json())
+ const run=f=>(req,res,next)=>Promise.resolve(f(req,res,next)).catch(next)
+ const db=()=>({async execute(sql,args){
+   if(sql.startsWith('CREATE'))return []
+   if(sql.startsWith('SELECT'))return [rows.filter(r=>r.scope===args[0]&&(!args[1]||r.topic===args[1]||r.topic==='0'))]
+   assert.match(sql,/^INSERT INTO rv_entries/)
+   const [scope,topic,prev,msg,author,time,summary]=args
+   if(rows.some(r=>r.prev===prev&&r.topic===topic))throw Object.assign(Error(),{code:'ER_DUP_ENTRY'})
+   rows.push({seq:rows.length+1,scope,topic,prev,msg,author,time,summary})
+ }})
+ const analyze=async({content})=>{
+   const data=JSON.parse(content[0].text)
+   if(data.mensagem==='dúvida')return {question:'Qual fato?'}
+   if(data.mensagem==='erro')throw Error('private')
+   if(data.mensagem==='corrigir'){
+     assert.equal(data.contexto[0].text,'contexto')
+     assert.deepEqual(data.historico,['antes'])
+   }
+   return {items:[{site:'Geral',text:data.mensagem}]}
+ }
+ registerReport(app,{env,db,run,analyze,requireUser(req,res,next){
+   if(!req.get('user'))return res.sendStatus(401)
+   req.user={email:req.get('user')};next()
+ }})
+ const server=app.listen(0,'127.0.0.1')
+ t.after(()=>server.close())
+ await once(server,'listening')
+ const api='http://127.0.0.1:'+server.address().port+'/relatorio-vivo/api'
+ const send=(msg,version=0,id='6.T.CIV.1')=>fetch(api,{method:'POST',headers:{user:env.BOOTSTRAP_EMAIL,'Content-Type':'application/json'},body:JSON.stringify({msg,version,id})})
+ assert.equal((await fetch(api)).status,401)
+ assert.equal((await fetch(api,{headers:{user:'other'}})).status,200)
+ assert.equal((await send('contexto',0,'0')).status,201)
+ assert.equal((await send('antes')).status,201)
+ assert.equal((await send('corrigir',2)).status,201)
+ assert.equal((await send('antes',2)).status,409)
+ assert.equal((await send('dúvida',3)).status,422)
+ assert.equal((await send('erro',3)).status,502)
+ assert.equal(rows.length,3)
+ assert.equal(JSON.parse(rows.at(-1).summary)[0].site,'Teste')
+})
