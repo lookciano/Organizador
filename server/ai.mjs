@@ -184,7 +184,7 @@ export function reportReasoningOptions(model, mode = 'low') {
   return {effort:'low'};
 }
 
-async function requestAnalysis({ system, content, schema, name, maxOutputTokens = 1200, retryIncomplete = true, timeoutMs, maxAttempts = 2, reasoningMode = 'low' }) {
+export async function requestAnalysis({ system, content, schema, name, maxOutputTokens = 1200, retryIncomplete = true, timeoutMs, maxAttempts = 2, reasoningMode = 'low' }) {
   const useOpenRouter = Boolean(process.env.OPENROUTER_API_KEY);
   const apiKey = useOpenRouter ? process.env.OPENROUTER_API_KEY : process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error('Configure OPENROUTER_API_KEY ou OPENAI_API_KEY para ativar a análise');
