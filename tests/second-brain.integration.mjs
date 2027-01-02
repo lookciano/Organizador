@@ -88,7 +88,7 @@ test('PR #1: TiDB migration, authorization and regression', { skip: !target, tim
     assert.deepEqual(afterTables.map(row => Object.values(row)[0]).filter(name => !tableNames.includes(name)).sort(), [
       'chatask_connections', 'chatask_operations', 'chatask_project_rooms',
       'equipment_items','item_fact_dates','item_links', 'item_memory_boundaries', 'knowledge_analyses', 'knowledge_analysis_chunks',
-      'second_brain_tasks', 'source_observations', 'topic_messages', 'topic_presentation',
+      'report_decisions', 'second_brain_tasks', 'source_observations', 'topic_messages', 'topic_presentation',
     ]);
   });
   await t.test('second startup is idempotent and keeps existing users and rows', async () => {
@@ -235,6 +235,23 @@ test('PR #1: TiDB migration, authorization and regression', { skip: !target, tim
     assert.equal((await request(`${tasksPath}/${taskId}`,{method:'PATCH',body:{status:'concluido'}})).status,200);
     const task=(await request(tasksPath)).data.tasks[0];
     assert.equal(task.status,'concluido'); assert.equal(task.title,'Tarefa sintética'); assert.equal(task.item_id,'item-a');
+  });
+  await t.test('deep links respect membership and hide archived and inaccessible nodes',async()=>{
+    const linked=await request('/api/state?topicId=child-a&projectId=project-b',{user:'member-a'});
+    assert.equal(linked.status,200);
+    assert.equal(linked.data.project.id,'project-a');
+    assert.equal(linked.data.items[0].update_count,1);
+    for(const id of ['missing','archived-a','child-a']){
+      const result=await request('/api/state?topicId='+id,{user:id==='child-a'?'owner-b':'owner-a'});
+      assert.equal(result.status,404);
+      assert.equal(result.data.error,'Tópico indisponível');
+    }
+    assert.equal((await request('/api/state?topicId=child-a',{user:''})).status,401);
+    assert.equal((await request('/api/projects/project-a/reconciliation',{user:'owner-b'})).status,403);
+    for(const [user,status] of [['owner-b',403],['owner-a',409]]){
+      const out=await request('/api/projects/project-a/reconciliation/preview',{method:'POST',user,body:{sources:[]}});
+      assert.equal(out.status,status);
+    }
   });
   await t.test('legacy state, history, context and login continue working', async () => {
     const state=await request('/api/state?projectId=project-a');

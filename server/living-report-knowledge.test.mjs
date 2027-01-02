@@ -35,3 +35,26 @@ test('pergunta geral cobre o relatório e continuação mantém o tópico', () =
   const selected=selectKnowledge(docs,focused.search_terms.join(' '),focused);
   assert.equal(selected.sources[0].id,'one');
 });
+
+test('active confirmed report overrides suppress superseded executive text without reading raw evidence',async()=>{
+  const {fingerprint}=await import('./reconciliation.mjs');
+  const item={id:'i',node_id:'n',title:'Painel',location:'Aurora',updated_at:'1'};
+  const data={title:'Painel auxiliar',summary:'Aguardar teste.',sources:[{id:'i',version:fingerprint(item,'Implantação')}]};
+  const sql={execute:async(q,args)=>{
+    assert.deepEqual(args,['p']);
+    if(q.includes('FROM structure_nodes WHERE'))return [[{id:'n',title:'Implantação',has_reviews:1}]];
+    if(q.includes('FROM items i')){
+      assert.doesNotMatch(q,/i\.summary|SELECT \*/);
+      return [[item,{...item,id:'j',title:'TC'}]];
+    }
+    if(q.includes('FROM report_decisions'))return [[{id:'d',payload:JSON.stringify(data)}]];
+    if(q.includes('FROM topic_summaries'))return [[{node_id:'n',analysis_status:'completed',summary:'Obsoleto.',state_json:JSON.stringify([{item_id:'i',text:'Obsoleto.',locations:[]},{item_id:'j',text:'TC entregue.',locations:[]}])}]];
+    if(q.includes('FROM topic_executive'))return [[{node_id:'n',summary:'Obsoleto.'}]];
+    assert.fail('Unexpected data source');
+  }};
+  const {documents}=await loadLivingReportKnowledge('p',sql);
+  assert.equal(documents.length,1);
+  assert.match(documents[0].text,/Aguardar teste/);
+  assert.match(documents[0].text,/TC entregue/);
+  assert.doesNotMatch(documents[0].text,/Obsoleto/);
+});

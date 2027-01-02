@@ -1,3 +1,4 @@
+import {currentDecisions} from './reconciliation.mjs';
 import {buildStationRegistry} from './stations.mjs';
 import {describePath} from './structural-memory.mjs';
 import { sharedContext } from './connections.mjs';
@@ -14,7 +15,7 @@ export async function loadTopicConversation(projectId,nodeId,database=db()){
   const [allNodes]=await database.execute('SELECT id,parent_id,title FROM structure_nodes WHERE project_id=? AND archived=0',[projectId]);
   const topic=allNodes.find(n=>n.id===nodeId);if(!topic)throw new Error('Tópico indisponível.');
   const nodes=scopedNodes(allNodes,nodeId),ids=nodes.map(n=>n.id);
-  const [items]=await database.execute(`SELECT * FROM items WHERE project_id=? AND node_id IN (${ids.map(()=>'?').join(',')}) ORDER BY id`,[projectId,...ids]);
+  const [items]=await database.execute(`SELECT items.*,(SELECT e.equipment FROM equipment_items e WHERE e.project_id=items.project_id AND e.item_id=items.id) AS equipment FROM items WHERE project_id=? AND node_id IN (${ids.map(()=>'?').join(',')}) ORDER BY id`,[projectId,...ids]);
   const [summaries]=await database.execute('SELECT state_json,generated_at FROM topic_summaries WHERE project_id=? AND state_json IS NOT NULL ORDER BY generated_at DESC',[projectId]);
   const [boundaries]=await database.execute('SELECT * FROM item_memory_boundaries WHERE project_id=?',[projectId]);
   const memories=new Map();for(const row of summaries){let bullets;try{bullets=parse(row.state_json);}catch{continue;}if(!Array.isArray(bullets))continue;for(const b of bullets)if(!memories.has(b.item_id))memories.set(b.item_id,{at:row.generated_at,text:[b.text,...(b.locations||[]).map(l=>`${l.name}: ${l.text}`)].filter(Boolean).join('\n')});}
@@ -25,6 +26,9 @@ export async function loadTopicConversation(projectId,nodeId,database=db()){
       ?memory.text:item.summary;}
   // Resolve ancestors before discarding other branches. Only scoped IDs are editable.
   const paths=new Map(structurePaths(allNodes).map(n=>[n.id,n.path]));
+  const decisions=await currentDecisions(database,projectId,items,paths);
+  const sources=new Map(decisions.flatMap(d=>d.sources.map(s=>[s.id,{primary:d.sources[0].id,title:d.title,summary:d.summary}])));
+  for(const item of items)item.report_memory=sources.get(item.id);
   const registry=buildStationRegistry(allNodes);
   const scoped=nodes.map(n=>({...n,path:paths.get(n.id),context:describePath(paths.get(n.id),registry)}));
   return {topic:scoped.find(n=>n.id===nodeId),nodes:scoped,items,registry};
@@ -92,7 +96,7 @@ export async function processTopicConversation(source){
     const context=selectProjectContext(await loadProjectContext(source.project_id),[snapshot.topic.path,source.body].join("\n"),8000);
     // Keep the full authorized snapshot for validation even when the LLM sees a shortlist.
     const ranked=await memoryCandidates(source.project_id,snapshot.items,snapshot.topic.path+' '+source.body,new Map(snapshot.nodes.map(n=>[n.id,n.path])));
-    const payload={shared_updates:await sharedContext(db(),source.project_id,source.target_node_id),message:source.body,likely_item_ids:ranked.slice(0,8).map(i=>i.id),topic:snapshot.topic,nodes:snapshot.nodes,items:snapshot.items.map(({id,node_id,title,summary,consolidated_text,previous_fact_date,location,discipline,supplier,responsible,status,due_date,attention})=>({id,node_id,title,summary,consolidated_text,previous_fact_date,location,discipline,supplier,responsible,status,due_date,attention:Boolean(attention)})),previous:previous.reverse(),context};
+    const payload={shared_updates:await sharedContext(db(),source.project_id,source.target_node_id),message:source.body,likely_item_ids:ranked.slice(0,8).map(i=>i.id),topic:snapshot.topic,nodes:snapshot.nodes,items:snapshot.items.map(({id,node_id,title,summary,equipment,report_memory,consolidated_text,previous_fact_date,location,discipline,supplier,responsible,status,due_date,attention})=>({id,node_id,title,summary,equipment,report_memory,consolidated_text,previous_fact_date,location,discipline,supplier,responsible,status,due_date,attention:Boolean(attention)})),previous:previous.reverse(),context};
     const plan=Buffer.byteLength(JSON.stringify(payload))>180000?{intent:'clarify',confidence:1,message:'Este tópico reúne muitas informações.',question:'Pode enviar o pedido no subtópico correspondente para limitar a revisão?',style:'unchanged',patches:[]}:await interpretTopicMessage(payload);
     const sql=await db().getConnection();let applied;
     try{await sql.beginTransaction();applied=await applyTopicPlan(sql,source,snapshot,plan);await sql.commit();}catch(error){await sql.rollback();throw error;}finally{sql.release();}

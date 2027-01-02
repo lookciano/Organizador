@@ -1074,3 +1074,21 @@ test('uma frente explícita de Jussiape prevalece sobre o nome genérico e evita
   assert.equal(output.summary.match(/Aguarda laudo/g).length,1);
  });
 });
+
+test('a proposta de revisão exige trechos literais por ficha e rejeita números inventados',async()=>{
+  const {suggestReportText}=await import('./ai.mjs');
+  const records=[{assunto:'Painel',caminho:'Equipamentos > Aurora',texto:'Recebido na obra.'},{assunto:'Painel',texto:'Falta a base civil.'}];
+  const good={title:'Painel',summary:'Recebido. Falta a base civil.',quotes:records.map(r=>r.texto),question:''};
+  await mockAnalysis(good,async request=>{
+    assert.equal((await suggestReportText(records)).summary,good.summary);
+    assert.match(request().input[1].content[0].text,/Equipamentos > Aurora/);
+  });
+  for(const invalid of [{quotes:['Recebido.']},{quotes:['Inventado','Falta a base civil.']},{summary:'Faltam 99 bases.'},{summary:'Palavra '.repeat(51)}]){
+    await mockAnalysis({...good,...invalid},async()=>{
+      const output=await suggestReportText(records);
+      assert.ok(output.question);
+      assert.equal(output.summary,undefined);
+    });
+  }
+  await mockAnalysis({question:'É o mesmo lote?'},async()=>assert.equal((await suggestReportText(records)).question,'É o mesmo lote?'));
+});

@@ -1,3 +1,5 @@
+import {CurrentBrief,type BriefGroup} from './CurrentBrief';
+import {ReportReview, type Decision, site, situation, diversify, projectDecisions} from "./ReportReview";
 import { Connections, type Link } from "./Connections";
 import { intent, useAssistant, type MeetingChanges } from "./Assistant";
 import { ProjectTree, ProjectHome, TopicSpace, MemoryDialog } from "./Studio";
@@ -17,7 +19,7 @@ type User = { id: string; email: string };
 export type Project = { id: string; name: string; description: string; role: string; created_at: string };
 export type Node = { id: string; parent_id: string | null; title: string; sort_order: number; archived: number };
 type Source = { id: string; title: string; kind: string; body: string; file_name: string | null; analysis_status: string; analysis_error: string | null; topic_count?: number; review_count?: number; repeat_count?: number; author_email: string | null; created_at: string };
-export type Item = { memory_warning?:string; report_station?:{names:string[];warning:string};equipment?:string; id: string; node_id: string | null; title: string; summary: string; location: string; discipline: string; supplier: string; responsible: string; status: string; due_date: string; attention: number; confidence: number; source_title: string | null; latest_update: string | null; latest_update_at: string | null; latest_update_author: string | null; update_count: number; created_at: string; updated_at: string };
+export type Item = { scope_warning?:string;fact_date?:string; situation?:string; memory_warning?:string; report_station?:{names:string[];warning:string};equipment?:string; id: string; node_id: string | null; title: string; summary: string; location: string; discipline: string; supplier: string; responsible: string; status: string; due_date: string; attention: number; confidence: number; source_title: string | null; latest_update: string | null; latest_update_at: string | null; latest_update_author: string | null; update_count: number; created_at: string; updated_at: string };
 type SourceObservation = {previous_summary?:string;id:string;item_id:string;decision:string;reason:string;fact_date:string;created_at:string;title:string;summary:string;evidence:string;current_summary:string;expected_updated_at:string};
 type ReviewEntry = { item: Item; excerpts: { id: string; summary: string; evidence: string; created_at: string }[] };
 type Member = { id: string; email: string; role: string };
@@ -26,9 +28,9 @@ type ContextEntry = { id: string; title: string; body: string; excerpt: string; 
 type MatrixContextRow = { item_id: string; title: string; topic: string; responsible: string; supplier: string; contact: string; action: string; channel: string; frequency: string; evidence: string };
 type Update = { id: string; summary: string; evidence: string; previous_status: string | null; new_status: string; created_at: string; source_title: string | null; author_email: string | null };
 type HistoryEntry = { id: string; item_id: string; summary: string; evidence: string; created_at: string; source_title: string | null; author_email: string | null };
-type TopicSummary = { node_id: string; summary: string; important_change: string; analysis_status: string; analysis_error: string | null; generated_at: string | null; progress_completed?: number; progress_total?: number };
+type TopicSummary = { brief?:BriefGroup[]; node_id: string; summary: string; important_change: string; analysis_status: string; analysis_error: string | null; generated_at: string | null; progress_completed?: number; progress_total?: number };
 type ExecutiveSummary = { node_id: string; summary: string; analysis_status: string; analysis_error: string | null; generated_at: string | null };
-type State = { links?:Link[]; user: User; projects: Project[]; project?: Project; nodes?: Node[]; sources?: Source[]; items?: Item[]; members?: Member[]; invitations?: Invitation[]; contextEntries?: ContextEntry[]; topicSummaries?: TopicSummary[]; executiveSummaries?: ExecutiveSummary[] };
+type State = { decisions?:Decision[];links?:Link[]; user: User; projects: Project[]; project?: Project; nodes?: Node[]; sources?: Source[]; items?: Item[]; members?: Member[]; invitations?: Invitation[]; contextEntries?: ContextEntry[]; topicSummaries?: TopicSummary[]; executiveSummaries?: ExecutiveSummary[] };
 type View = "home" | "topic" | "brain" | "tasks" | "overview" | "items" | "organize" | "sources" | "context" | "structure" | "people" | "reports";
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
@@ -79,7 +81,16 @@ function Status({ item }: { item: Item }) {
   return <span className={`status status-${item.status}`}>{statusName[item.status] || item.status}{isOverdue(item) && <strong> · Atrasado</strong>}</span>;
 }
 
+function linkedTopic(){
+  return /^#topico-([a-zA-Z0-9_-]{1,36})$/.exec(window.location.hash)?.[1] || "";
+}
+function clearTopicLink(){
+  if(linkedTopic()) window.history.replaceState(null,"",window.location.pathname+window.location.search);
+}
+
 export default function App() {
+  const pendingLink=useRef(linkedTopic());
+  const [target,setTarget]=useState("");
   const inviteToken = new URLSearchParams(window.location.search).get("convite");
   const [state, setState] = useState<State | null>(null);
   const [projectId, setProjectId] = useState(localStorage.getItem("organizador_project") || "");
@@ -118,7 +129,20 @@ export default function App() {
     const sequence=++refreshId.current;
     try {
       let next: State;
-      try { next = await api<State>(`/api/state${id ? `?projectId=${encodeURIComponent(id)}` : ""}`); }
+      const topic=pendingLink.current;
+      let missing=false;
+      if(topic && topic!=="sem-categoria"){
+        try {
+          next=await api<State>(`/api/state?topicId=${encodeURIComponent(topic)}`);
+          id=next.project!.id;
+        } catch(cause) {
+          if(!(cause instanceof Error)||cause.message!=="Tópico indisponível")throw cause;
+          missing=true;
+          next=await api<State>("/api/state");
+          id=next.projects.some(p=>p.id===id)?id:"";
+          if(id)next=await api<State>(`/api/state?projectId=${encodeURIComponent(id)}`);
+        }
+      } else try { next = await api<State>(`/api/state${id ? `?projectId=${encodeURIComponent(id)}` : ""}`); }
       catch (cause) {
         if (!id || !(cause instanceof Error) || cause.message !== "Projeto não autorizado") throw cause;
         next = await api<State>("/api/state");
@@ -129,21 +153,40 @@ export default function App() {
         const fallback = next.projects[0].id;
         localStorage.setItem("organizador_project", fallback);
         next = await api<State>(`/api/state?projectId=${encodeURIComponent(fallback)}`);
-        if(sequence===refreshId.current)setProjectId(fallback);
+        id=fallback;
+        if(sequence===refreshId.current)setProjectId(id);
       }
       if(sequence!==refreshId.current)return;
+      if(topic){
+        pendingLink.current="";
+        if(topic==="sem-categoria"&&!next.items?.some(i=>!next.nodes?.some(n=>!n.archived&&n.id===i.node_id)))missing=true;
+        if(missing){
+          clearTopicLink();
+          setNotice("Tópico indisponível. Confira se o link continua ativo e se sua conta tem acesso.");
+        }else{
+          setTarget(topic);
+          setView("overview");
+          setShowCreateProject(false);
+          setSelectedItem(null);
+          setMenu(false);
+          setProjectId(id);
+          localStorage.setItem("organizador_project",id);
+        }
+      }
       setState(next);
       setSyncedAt(new Date().toISOString());
       setError("");
     } catch (cause) {
       if(sequence!==refreshId.current)return;
-      if (cause instanceof Error && cause.message.includes("login")) setState(null);
-      else if (cause instanceof Error && cause.message.includes("Sessão")) setState(null);
+      if(cause instanceof Error&&/login|sessão/i.test(cause.message)){setState(null);setError("");}
       else setError(cause instanceof Error ? cause.message : "Falha ao carregar dados");
     } finally { if(sequence===refreshId.current)setLoading(false); }
   }, [projectId]);
 
-  useEffect(() => { if (!inviteToken) void refresh(); else setLoading(false); }, [refresh, inviteToken]);
+  // Login and project selection refresh explicitly. A resolved deep link should
+  // not immediately reload the entire project a second time.
+  const initialRefresh=useRef(refresh);
+  useEffect(() => { if (!inviteToken) void initialRefresh.current(); else setLoading(false); }, [inviteToken]);
 
   useEffect(() => {
     if (!state || !projectId || inviteToken) return;
@@ -165,7 +208,20 @@ export default function App() {
     setReviewDirty(false);
     return true;
   };
-  const chooseProject = (id: string) => { if (!leaveReview()) return; setShowCreateProject(false); setSelectedItem(null); setShowManual(false); setProjectId(id); setReviewSourceId(""); localStorage.setItem("organizador_project", id); setView("home"); setMenu(false);setMemory(null);setTopicId("");setSourceFocus("");setUpdates([]);void refresh(id); };
+  useEffect(()=>{
+    const follow=()=>{
+      const id=linkedTopic();
+      if(!id){setTarget("");return;}
+      if(!leaveReview()){clearTopicLink();return;}
+      if(view==="overview"&&document.getElementById("topico-"+id)){setTarget(id);return;}
+      pendingLink.current=id;
+      void refresh();
+    };
+    window.addEventListener("hashchange",follow);
+    return ()=>window.removeEventListener("hashchange",follow);
+  },[refresh,view,reviewDirty]);
+
+  const chooseProject = (id: string) => { if (!leaveReview()) return; clearTopicLink();setTarget(""); setShowCreateProject(false); setSelectedItem(null); setShowManual(false); setProjectId(id); setReviewSourceId(""); localStorage.setItem("organizador_project", id); setView("home"); setMenu(false);setMemory(null);setTopicId("");setSourceFocus("");setUpdates([]);void refresh(id); };
   const after = async (message = "Alterações salvas") => { await refresh(); setNotice(message); setTimeout(() => setNotice(""), 5000); };
   const openItem = async (item: Item) => {
     const seq=++drawerId.current;setUpdates([]);setSelectedItem(item);
@@ -175,6 +231,7 @@ export default function App() {
 
   if (inviteToken) return <InviteScreen token={inviteToken} />;
   if (loading) return <div className="center-screen"><div className="spinner" /><p>Carregando seu espaço de trabalho...</p></div>;
+  if (!state&&error) return <div className="center-screen"><p role="alert">Não foi possível abrir o Organizador. {error}</p><button className="button primary" onClick={()=>{setLoading(true);setError("");void refresh();}}>Tentar novamente</button></div>;
   if (!state) return <LoginScreen onLogin={() => { setLoading(true); void refresh(); }} />;
 
   const project = state.project;
@@ -183,9 +240,12 @@ export default function App() {
   const nodes = state.nodes || [];
   const paths=categoryOptions(nodes);
   const focusedSummary=state.topicSummaries?.find(s=>s.node_id===topicId);
+  const byId=new Map(items.map(i=>[i.id,i]));
+  const openOriginal=(item:Item)=>openItem(byId.get(item.id)||item);
   const focus=nodes.find(n=>!n.archived&&n.id===topicId);
   const navigate=(next:View,id="")=>{
     if((next!==view||showCreateProject)&&!leaveReview())return;
+    if(next!=="overview"){clearTopicLink();setTarget("");}
     setShowCreateProject(false);setMenu(false);setView(next);setTopicId(id);setSourceFocus("");
     window.scrollTo(0,0);
   };
@@ -230,19 +290,19 @@ export default function App() {
       {error && <div className="alert error" role="alert">{error}<button onClick={() => setError("")}>×</button></div>}
       {notice && <div className="alert success" role="status">{notice}<button onClick={() => setNotice("")}>×</button></div>}
       {!project || showCreateProject ? <CreateProject key={showCreateProject?"new":"first"} projects={state.projects} currentProjectId={projectId} onCancel={project?()=>setShowCreateProject(false):undefined} onCreated={(id) => chooseProject(id)} setBusy={setBusy} busy={busy} setError={setError} /> : project.id!==projectId ? <p role="status">Abrindo projeto…</p> : <div className="content" key={project.id}>
-        {view==="home"&&<ProjectHome project={project} items={items} paths={paths} open={openItem} report={()=>navigate("overview")} search={()=>setMemory("")} go={go}>
+        {view==="home"&&<ProjectHome project={project} items={projectDecisions(items,state.decisions||[])} paths={paths} open={openOriginal} report={()=>navigate("overview")} search={()=>setMemory("")} go={go}>
           <FollowUpPanel links={state.links} items={items} options={paths} onOpen={openItem}/>
         </ProjectHome>}
         {view==="topic"&&(focus?<TopicSpace key={focus.id} node={focus} nodes={nodes} path={paths.find(p=>p.id===focus.id)?.label||focus.title} items={items} open={openItem} search={setMemory} go={go}
           connections={item=><Connections key={projectId+item.id} item={item} items={items} paths={paths} links={state.links||[]} save={async body=>{await post("/api/projects/"+projectId+"/connections",body);await refresh(projectId);}}/>}
           synthesis={focusedSummary&&<details className="brief-details"><summary>Ver síntese do tópico</summary>
-            <TopicSynthesis value={focusedSummary} isMainSection={!focus.parent_id} onRetry={async()=>{await post(`/api/projects/${project.id}/topics/${focus.id}/summary/retry`,{});await refresh(projectId);}}/>
+            <TopicSynthesis key={focus.id} open={id=>{const item=byId.get(id);if(item)void openItem(item);}} value={focusedSummary} isMainSection={!focus.parent_id} onRetry={async()=>{await post(`/api/projects/${project.id}/topics/${focus.id}/summary/retry`,{});await refresh(projectId);}}/>
           </details>}>
           <TopicQuickUpdate projectId={projectId} node={focus} onRefresh={()=>refresh(projectId)}/>
         </TopicSpace>:<p>Tópico indisponível. Escolha outro na estrutura.</p>)}
         {view === "brain" && project.id === projectId && <SecondBrainView key={projectId} items={items} paths={paths} onRefresh={()=>refresh(projectId)} projectId={projectId} onOpenSource={(source) => { const item = items.find(i => i.id === source.item_id); if(item) void openItem(item); else setView(source.kind === "estrutura" ? "structure" : source.kind === "tarefa" ? "tasks" : source.node_id ? "overview" : source.kind === "contexto" ? "context" : source.kind === "fonte" ? "sources" : "items"); }} />}
         {view === "tasks" && project.id === projectId && <TasksView key={projectId} projectId={projectId} owner={project.role === "owner"} />}
-        {view === "overview" && <LivingReportView links={state.links} project={project} items={items} nodes={nodes} topicSummaries={state.topicSummaries || []} executiveSummaries={state.executiveSummaries || []} syncedAt={syncedAt} onRefresh={() => refresh(projectId)} onOpen={openItem} onCompose={() => { setView("sources"); setComposerFocus((value) => value + 1); }} />}
+        {view === "overview" && <LivingReportView target={target} decisions={state.decisions} links={state.links} project={project} items={items} nodes={nodes} topicSummaries={state.topicSummaries || []} executiveSummaries={state.executiveSummaries || []} syncedAt={syncedAt} onRefresh={() => refresh(projectId)} onOpen={openItem} onCompose={() => { setView("sources"); setComposerFocus((value) => value + 1); }} />}
         {view === "items" && <ItemsView items={items} nodes={nodes} onOpen={openItem} onManual={() => setShowManual(true)} />}
         {view === "organize" && <OrganizeView projectId={projectId} items={items} nodes={nodes} sources={sources} sourceId={reviewSourceId} onSourceChange={setReviewSourceId} onDirtyChange={setReviewDirty} onRefresh={after} onOpen={openItem} setError={setError} />}
         {view === "sources" && <SourcesView sources={sources} projectId={projectId} onRefresh={after} onReview={(id) => { setReviewSourceId(id); setView("organize"); }} setError={setError} focusSignal={composerFocus} target={sourceFocus} />}
@@ -317,23 +377,31 @@ export function CopyTextButton({ text, label }: { text: string; label: string })
   }}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></button><span className="copy-text-notice" role="status">{notice}</span></span>;
 }
 
-export function TopicSynthesis({ value, onRetry, isMainSection = false }: { value?: TopicSummary; onRetry: () => Promise<void>; isMainSection?: boolean }) {
+export function TopicSynthesis({ value, open, onRetry, isMainSection = false }: { open?:(id:string)=>void; value?: TopicSummary; onRetry: () => Promise<void>; isMainSection?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const updating = ["pending", "processing"].includes(value?.analysis_status || "");
   const unavailable = ["failed", "needs_key"].includes(value?.analysis_status || "");
   const progressLabel = value?.analysis_status === "pending" ? "Na fila para atualizar" : value?.analysis_status === "processing" ? `Analisando o histórico${value.progress_completed && value.progress_total ? ` · ${value.progress_completed}/${value.progress_total} assuntos` : ""}` : "";
+  const [showOriginal,setShowOriginal]=useState(false);
+  const brief=value?.brief;
+  const concise=Boolean(brief?.length);
   const points: { text: string; locations: string[] }[] = [];
-  for (const line of value?.summary?.split(/\r?\n/) || []) {
+  if(!concise||showOriginal)for (const line of value?.summary?.split(/\r?\n/) || []) {
     const location = line.match(/^\s*◦\s+(.+)$/);
     if (location && points.length) points[points.length - 1].locations.push(location[1].trim());
     else if (line.trim()) points.push({ text: line.replace(/^\s*[•\-*]\s*/, "").trim(), locations: [] });
   }
   const bulletSummary = Boolean(value?.summary && /^[•\-*]\s/.test(value.summary));
   return <div className={`live-topic-synthesis${isMainSection ? " live-main-section-synthesis" : ""}`}>
-    <div className="live-synthesis-heading"><span className="summary-title"><strong>{isMainSection ? "SÍNTESE GERAL DA SEÇÃO · POR SUBESTAÇÃO" : "SÍNTESE DO TÓPICO"}</strong>{value?.summary && <CopyTextButton label="Copiar síntese" text={value.summary + (value.important_change ? `\n\nMudança relevante\n${value.important_change}` : "")} />}</span><small>{updating ? `${progressLabel}${value?.generated_at ? ` · versão anterior: ${dateTime(value.generated_at)}` : ""}` : value?.generated_at ? `Gerada em ${dateTime(value.generated_at)}` : ""}</small></div>
-    {value?.summary ? bulletSummary ? <ul className="live-synthesis-points">{points.map((point, index) => <li key={index}>{point.text}{point.locations.length > 0 && <ul className="live-synthesis-locations">{point.locations.map((location, locationIndex) => <li key={locationIndex}>{location}</li>)}</ul>}</li>)}</ul> : <p>{value.summary}</p> : <p className="live-synthesis-placeholder">{unavailable ? "Síntese ainda indisponível." : "Analisando o histórico deste tópico..."}</p>}
-    {value?.important_change && <div className="live-synthesis-change"><strong>Mudança relevante</strong><p>{value.important_change}</p></div>}
+    <div className="live-synthesis-heading"><span className="summary-title"><strong>{isMainSection ? "SÍNTESE GERAL DA SEÇÃO · POR SUBESTAÇÃO" : "SÍNTESE DO TÓPICO"}</strong>{(!concise||showOriginal)&&value?.summary && <CopyTextButton label={concise?"Copiar síntese integral":"Copiar síntese"} text={value.summary + (value.important_change ? `\n\nMudança relevante\n${value.important_change}` : "")} />}</span><small>{updating ? `${progressLabel}${value?.generated_at ? ` · versão anterior: ${dateTime(value.generated_at)}` : ""}` : value?.generated_at ? `Gerada em ${dateTime(value.generated_at)}` : ""}</small></div>
+    {concise&&<CurrentBrief groups={brief!} saved={value?.analysis_status==="completed"} open={open} copy={text=><CopyTextButton label="Copiar síntese visível" text={text}/>}/>}
+    {concise&&value?.summary&&<button className="brief-original" aria-expanded={showOriginal} onClick={()=>setShowOriginal(!showOriginal)}>
+      {showOriginal?"Ocultar versão da IA":"Consultar síntese integral da IA, sem revisões"}
+    </button>}
+    {(!concise||showOriginal)&&<>{value?.summary ? bulletSummary ? <ul className="live-synthesis-points">{points.map((point, index) => <li key={index}>{point.text}{point.locations.length > 0 && <ul className="live-synthesis-locations">{point.locations.map((location, locationIndex) => <li key={locationIndex}>{location}</li>)}</ul>}</li>)}</ul> : <p>{value.summary}</p> : <p className="live-synthesis-placeholder">{unavailable ? "Síntese ainda indisponível." : "Analisando o histórico deste tópico..."}</p>}
+    {value?.important_change && readableChange(value.important_change) && <div className="live-synthesis-change"><strong>Mudança relevante</strong><p>{value.important_change}</p></div>}
+    </>}
     {unavailable && <div className="live-synthesis-error"><span>{/síntese incompleta|deixou de atualizar um assunto/.test(value?.analysis_error || "") ? "A IA retornou uma resposta incompleta. A síntese anterior foi preservada." : "Não foi possível atualizar a síntese."}</span><button disabled={busy} onClick={async () => { setBusy(true); setError(""); try { await onRetry(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Falha ao tentar novamente"); } finally { setBusy(false); } }}>{busy ? "Tentando..." : "Tentar novamente"}</button>{error && <span role="alert">{error}</span>}</div>}
   </div>;
 }
@@ -396,6 +464,10 @@ const openItem = (item: Item) => !["concluido", "informativo"].includes(item.sta
 const priority = (item: Item) => urgentItem(item) ? 0 : openItem(item) ? 1 : item.status === "informativo" ? 2 : 3;
 const byPriority = (a: Item, b: Item) => priority(a) - priority(b) || b.updated_at.localeCompare(a.updated_at);
 
+function readableChange(value?:string){
+  return Boolean(value&&!/changed_item_id|change_before|change_after|[a-f0-9]{8}-[a-f0-9]{4}-/i.test(value));
+}
+
 function briefText(text: string, limit: number) {
   const words = text.trim().split(/\s+/);
   if (words.length <= limit) return text.trim();
@@ -410,8 +482,8 @@ function TopicBrief({ items, open }: { items: Item[]; open: (item: Item) => void
   const row = (item: Item) => <div className="brief-row" key={item.id}>
     <div><button onClick={() => open(item)}>{item.title}</button> <Status item={item} />
       {!!item.attention && <span className="live-attention">Ponto de atenção</span>}</div>
-    <p>{briefText(item.summary || item.latest_update || "", 32)}</p>
-    {item.report_station?.warning&&<small className="station-warning">{item.report_station.warning}</small>}
+    <p>{situation(item)}</p>
+    {(item.report_station?.warning||item.scope_warning)&&<small className="station-warning">{item.report_station?.warning||item.scope_warning}</small>}
     <small>{[item.report_station?.names.join(" / ")||(!item.report_station?.warning&&item.location), item.responsible, item.due_date && "Prazo " + date(item.due_date+"T12:00:00"), "Atualizado em " + date(item.updated_at)].filter(Boolean).join(" · ")}</small>
   </div>;
   const more = ordered.slice(visible.length);
@@ -440,17 +512,33 @@ function FollowUpPanel({items, options, onOpen,links}: {
     <p>{reasons.join(" ")}</p>
     {related.length > 0 && <div>Comparar com {related.map(link)}</div>}
   </li>;
-  return <section className="follow-up" aria-label="Acompanhamento proativo">
-    <h2>O que precisa de revisão <span>{alerts.length}</span></h2>
+  return <details className="follow-up" aria-label="Acompanhamento proativo">
+    <summary>O que precisa de revisão <span>{alerts.length}</span></summary>
     <ul>{alerts.slice(0,3).map(row)}</ul>
     {alerts.length > 3 && <details className="brief-details">
       <summary>Ver mais avisos ({alerts.length - 3})</summary>
       <ul>{alerts.slice(3).map(row)}</ul>
     </details>}
-  </section>;
+  </details>;
 }
 
-export function LivingReportView({ project, items, nodes, topicSummaries, executiveSummaries, syncedAt, onRefresh, onOpen, onCompose,links }: {
+const reportModes = [
+  {label:"Executiva", icon:LayoutDashboard, hint:"Prioridades e bloqueios do projeto"},
+  {label:"Gerencial", icon:Layers, hint:"Assuntos agrupados por subestação"},
+  {label:"Por caixa", icon:Library, hint:"Sínteses e atualizações na ordem da estrutura"},
+  {label:"Analítica", icon:BookOpen, hint:"Relatório completo com acesso às fontes"},
+];
+
+function searchTerms(value:string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
+    .replace(/\b([a-z]{1,4})[-_ ]+(\d+[a-z]?)\b/g,"$1$2")
+    .replace(/\b(?:trafos?|transformadores)\b/g,"transformador")
+    .match(/[a-z0-9]+/g) || [];
+}
+
+export function LivingReportView({ target, project, items, nodes, topicSummaries, executiveSummaries, syncedAt, onRefresh, onOpen, onCompose,links,decisions=[] }: {
+  target?:string;
+  decisions?:Decision[];
   links?:Link[];
   project: Project;
   items: Item[];
@@ -465,22 +553,38 @@ export function LivingReportView({ project, items, nodes, topicSummaries, execut
   const [itemHistory, setItemHistory] = useState<Record<string, HistoryEntry[]>>({});
   const [historyError, setHistoryError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [full, setFull] = useState(false);
+  const [mode,setMode]=useState("Executiva");
+  const [place,setPlace]=useState("");
+  const [search,setSearch]=useState("");
+  const full=mode==="Analítica";
   const [filter, setFilter] = useState("Destaques");
   const [expandedHistoryNodes, setExpandedHistoryNodes] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
-    setFull(false);
+    setPlace("");
+    setSearch("");
+    setMode(target?"Por caixa":"Executiva");
     setFilter("Destaques");
     setExpandedHistoryNodes(new Set());
     setItemHistory({});
     setHistoryError(false);
   }, [project.id]);
 
+  useEffect(()=>{
+    if(!target)return;
+    if(mode!=="Analítica")setMode("Por caixa");
+    const timer=window.setTimeout(()=>{
+      const section=document.getElementById("topico-"+target);
+      section?.scrollIntoView?.({block:"start"});
+      section?.focus({preventScroll:true});
+    },0);
+    return ()=>window.clearTimeout(timer);
+  },[project.id,target]);
+
   const activeNodes = nodes.filter((node) => !node.archived);
   const activeIds = new Set(activeNodes.map((node) => node.id));
   const unclassified = items.filter((item) => !item.node_id || !activeIds.has(item.node_id));
-  const needsHistory = expandedHistoryNodes.size > 0 || unclassified.length > 0;
+  const needsHistory = expandedHistoryNodes.size > 0 && (full||mode==="Por caixa");
   useEffect(() => {
     if (!needsHistory) return;
     let active = true;
@@ -513,7 +617,8 @@ export function LivingReportView({ project, items, nodes, topicSummaries, execut
     itemsByNode.set(item.node_id, group);
   }
   const options = categoryOptions(nodes);
-  const stationChecks=items.filter(i=>i.node_id&&activeIds.has(i.node_id)&&(i.report_station?.warning||i.memory_warning));
+  const reviewed=new Set(decisions.flatMap(d=>d.sources.map(s=>s.id)));
+  const stationChecks=items.filter(i=>i.node_id&&activeIds.has(i.node_id)&&(i.report_station?.warning||(!reviewed.has(i.id)&&(i.memory_warning||i.scope_warning))));
   const stationPaths=new Map(options.map(p=>[p.id,p.label]));
   const summaryByNode = new Map(topicSummaries.map((summary) => [summary.node_id, summary]));
   const executiveByNode = new Map(executiveSummaries.map((summary) => [summary.node_id, summary]));
@@ -542,20 +647,43 @@ export function LivingReportView({ project, items, nodes, topicSummaries, execut
 
   const changed = topicSummaries.filter(s => s.analysis_status === "completed" && s.important_change && activeIds.has(s.node_id))
     .sort((a,b) => (b.generated_at || "").localeCompare(a.generated_at || ""));
-  const latestChange = changed[0];
+  const latestChange = changed.find(s=>readableChange(s.important_change));
   const recent = (item: Item) => Date.parse(item.updated_at) >= Date.now() - 7 * 86400000;
   const views: Record<string, (item: Item) => boolean> = {
     Destaques: item => urgentItem(item) || openItem(item) || recent(item),
     Pendências: openItem, Riscos: urgentItem, "Últimos 7 dias": recent,
     Concluídos: item => item.status === "concluido", Todos: () => true,
   };
-  const highlights = items.filter(views[filter]).sort(filter === "Últimos 7 dias"
-    ? (a,b) => b.updated_at.localeCompare(a.updated_at) : byPriority);
-  const highlight = (item: Item) => <li key={item.id}>
-    <a href={`#topico-${item.node_id && activeIds.has(item.node_id) ? item.node_id : "sem-categoria"}`}>
-      {briefText([item.location, item.title].filter(Boolean).join(" · "), 9)}</a>
-    <Status item={item} /> {!!item.attention && <span className="live-attention">Atenção</span>} {briefText(item.summary || item.latest_update || "", 16)}
-    <small> · {date(item.updated_at)}</small>
+  const projected=projectDecisions(items,decisions);
+  const byItem=new Map(items.map(i=>[i.id,i]));
+  const highlightsBySite=[...new Set(projected.map(site))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+  const selectedPlace=highlightsBySite.includes(place)?place:"";
+  const terms=searchTerms(search);
+  const matches=(item:Item)=>{
+    if(!terms.length)return true;
+    const words=searchTerms([item.title,site(item),stationPaths.get(item.node_id||""),item.supplier,
+      item.responsible,item.discipline,item.summary].join(" | "));
+    return terms.every(term=>words.some(word=>/\d/.test(term)?word===term:word.startsWith(term)));
+  };
+  const ranked=projected.filter(i=>!selectedPlace||site(i)===selectedPlace).filter(views[filter]).filter(matches).sort(filter==="Últimos 7 dias"
+    ? (a,b)=>b.updated_at.localeCompare(a.updated_at)
+    : (a,b)=>Number(b.status==="bloqueado")-Number(a.status==="bloqueado")||byPriority(a,b));
+  const highlights=filter==="Destaques"?diversify(ranked):ranked;
+  const limit=filter==="Destaques"?Math.max(4,ranked.filter(i=>i.status==="bloqueado").length):4;
+  const siteLimit=(list:Item[])=>filter==="Destaques"?Math.max(3,list.filter(i=>i.status==="bloqueado").length):3;
+  const stations=new Map<string,Item[]>();
+  for(const item of ranked){
+    const key=site(item);
+    if(!stations.has(key))stations.set(key,[]);
+    stations.get(key)!.push(item);
+  }
+  const highlight = (item:Item) => <li key={item.id}>
+    <button className="report-subject" onClick={()=>void onOpen(byItem.get(item.id)||item)}>
+      {mode!=="Gerencial"&&site(item)+" · "}{item.title}</button>
+    <Status item={item} />
+    {item.scope_warning&&<p className="station-warning">{item.scope_warning}</p>}
+    {situation(item)!==item.title&&<p>{situation(item)}</p>}
+    <small>{[item.discipline,item.responsible,item.due_date&&"Prazo "+date(item.due_date+"T12:00:00"),"Atualizado em "+date(item.updated_at)].filter(Boolean).join(" · ")}</small>
   </li>;
 
   const topic = (item: Item, needsCategory = false) => {
@@ -588,13 +716,16 @@ export function LivingReportView({ project, items, nodes, topicSummaries, execut
     const historyOpen = total > 0 && historyNodesUnder(node.id).every((id) => expandedHistoryNodes.has(id));
     const title = depth === 0 ? <h2>{node.title}</h2> : depth === 1 ? <h3>{node.title}</h3> : <h4>{node.title}</h4>;
     const synthesis = summaryByNode.get(node.id);
-    return <section className={`live-node live-depth-${Math.min(depth, 2)}`} id={`topico-${node.id}`} key={node.id}>
+    return <section className={`live-node live-depth-${Math.min(depth, 2)}`} tabIndex={-1} id={`topico-${node.id}`} key={node.id}>
       <div className="live-node-heading">{depth === 0 && <span className="live-section-number">{String(sectionNumber || 1).padStart(2, "0")}</span>}<div>{title}{depth === 0 && <small>{total} assunto(s) com informação</small>}</div></div>
-      {!full && direct.length > 0 && <TopicBrief items={direct} open={onOpen} />}
+      {!full && direct.length > 0 && <TopicBrief items={projectDecisions(direct,decisions)} open={item=>void onOpen(byItem.get(item.id)||item)} />}
       {total > 0 && <details className="brief-details" key={String(full)} open={full}>
         <summary>{depth === 0 ? "Resumo executivo e síntese" : "Síntese detalhada"}{synthesis?.analysis_status === "failed" && " · Falha na atualização"}</summary>
-      {depth === 0 && <ExecutiveSummaryView value={executiveByNode.get(node.id)} onRetry={async () => { await post(`/api/projects/${project.id}/topics/${node.id}/executive/retry`, {}); await onRefresh(); }} />}
-      {total > 0 && <TopicSynthesis value={synthesis} isMainSection={depth === 0} onRetry={async () => { await post(`/api/projects/${project.id}/topics/${node.id}/summary/retry`, {}); await onRefresh(); }} />}
+      {depth===0&&!!synthesis?.brief?.length&&<details className="saved-executive"><summary>Consultar resumo executivo da IA, sem revisões</summary>
+        <ExecutiveSummaryView value={executiveByNode.get(node.id)} onRetry={async()=>{await post(`/api/projects/${project.id}/topics/${node.id}/executive/retry`,{});await onRefresh();}}/>
+      </details>}
+      {depth === 0 && !synthesis?.brief?.length && <ExecutiveSummaryView value={executiveByNode.get(node.id)} onRetry={async () => { await post(`/api/projects/${project.id}/topics/${node.id}/executive/retry`, {}); await onRefresh(); }} />}
+      {total > 0 && <TopicSynthesis open={id=>{const item=byItem.get(id);if(item)void onOpen(item);}} value={synthesis} isMainSection={depth === 0} onRetry={async () => { await post(`/api/projects/${project.id}/topics/${node.id}/summary/retry`, {}); await onRefresh(); }} />}
       </details>}
       <details className="brief-details brief-compose">
         <summary>＋ Atualizar este tópico ou consultar a conversa</summary>
@@ -607,36 +738,58 @@ export function LivingReportView({ project, items, nodes, topicSummaries, execut
     </section>;
   };
 
-  return <div className="living-report">
-    <header className="living-header"><div><div className="eyebrow">RELATÓRIO VIVO · {full ? "LEITURA COMPLETA" : "VISÃO CONCISA"}</div><h1>{project.name}</h1><p>{project.description || "Acompanhe todos os tópicos do projeto, as pendências e o que mudou em cada assunto."}</p><small>Sincronizado em {dateTime(syncedAt)} · Atualização automática</small>{queuedSummaries + processingSummaries > 0 && <div className="report-summary-progress">Sínteses: {completedSummaries} concluídas · {processingSummaries} em análise · {queuedSummaries} na fila. O relatório anterior permanece disponível durante a atualização.</div>}</div><div className="living-header-actions"><button className="button secondary" disabled={refreshing} onClick={async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } }}>{refreshing ? "Atualizando..." : "↻ Atualizar agora"}</button><button className="button secondary" onClick={() => printReport("Relatório Vivo - " + project.name)}>Imprimir / PDF ↗</button></div></header>
-    <div className="living-summary"><span><strong>{items.length}</strong> assuntos registrados</span><span><strong>{openCount}</strong> em acompanhamento</span><span className={overdueCount ? "urgent" : ""}><strong>{overdueCount}</strong> atrasados</span><span className={attentionCount ? "urgent" : ""}><strong>{attentionCount}</strong> pontos de atenção</span>{unclassified.length > 0 && <a href="#topico-sem-categoria" className="category-summary"><strong>{unclassified.length}</strong> aguardando tópico</a>}<span><strong>{emptyLeafCount}</strong> tópicos sem registro</span></div>
+  return <div className="living-report" data-mode={mode}>
+    <header className="living-header"><div><div className="eyebrow">RELATÓRIO VIVO · {mode.toUpperCase()}</div><h1>{project.name}</h1><p>{project.description || "Acompanhe todos os tópicos do projeto, as pendências e o que mudou em cada assunto."}</p><small>Sincronizado em {dateTime(syncedAt)} · Atualização automática</small>{queuedSummaries + processingSummaries > 0 && <div className="report-summary-progress">Sínteses: {completedSummaries} concluídas · {processingSummaries} em análise · {queuedSummaries} na fila. O relatório anterior permanece disponível durante a atualização.</div>}</div><div className="living-header-actions"><button className="button secondary" disabled={refreshing} onClick={async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } }}>{refreshing ? "Atualizando..." : "↻ Atualizar agora"}</button><button className="button secondary" onClick={() => printReport("Relatório Vivo - " + project.name)}>Imprimir / PDF ↗</button></div></header>
+    <div className="living-summary" aria-label="Indicadores das fichas originais"><span><strong>{items.length}</strong> fichas originais</span><span><strong>{openCount}</strong> em acompanhamento</span><span className={overdueCount ? "urgent" : ""}><strong>{overdueCount}</strong> atrasados</span><span className={attentionCount ? "urgent" : ""}><strong>{attentionCount}</strong> pontos de atenção</span>{unclassified.length > 0 && <a href="#topico-sem-categoria" onClick={()=>setMode("Por caixa")} className="category-summary"><strong>{unclassified.length}</strong> aguardando tópico</a>}<span><strong>{emptyLeafCount}</strong> tópicos sem registro</span></div>
+    <div className="brief-tabs mode-selector" role="group" aria-label="Modo de leitura">
+      {reportModes.map(({label,icon:Icon,hint})=><button type="button" key={label} title={hint} aria-pressed={mode===label} onClick={()=>setMode(label)}><Icon size={16} aria-hidden="true"/>{label}</button>)}
+    </div>
+    <p className="mode-hint">{reportModes.find(m=>m.label===mode)?.hint}</p>
+    <ReportReview key={project.id} items={items} decisions={decisions} open={onOpen}
+      scan={()=>api(`/api/projects/${project.id}/reconciliation`)}
+      preview={sources=>post(`/api/projects/${project.id}/reconciliation/preview`,{sources})}
+      save={async body=>{await post(`/api/projects/${project.id}/reconciliation`,body);await onRefresh()}}/>
     {historyError && <p className="report-history-error">O histórico anterior não carregou. Atualize a página para tentar novamente.</p>}
     {!!stationChecks.length&&<details className="station-checks">
       <summary>Conferir subestações, frentes e possíveis duplicidades ({stationChecks.length})</summary>
       <p>Abra cada assunto para conferir a caixa, o equipamento e o histórico. Os avisos preservam os registros originais.</p>
       {stationChecks.map(i=><button type="button" key={i.id} onClick={()=>void onOpen(i)}>
-        <small>{stationPaths.get(i.node_id!)}</small><strong>{i.title}</strong><span>{i.report_station?.warning||i.memory_warning}</span>
+        <small>{stationPaths.get(i.node_id!)}</small><strong>{i.title}</strong><span>{i.report_station?.warning||i.scope_warning||i.memory_warning}</span>
       </button>)}
     </details>}
     <FollowUpPanel links={links} items={items} options={options} onOpen={onOpen} />
     <section className="brief-overview" aria-label="Visão executiva">
-      <h2>Visão executiva</h2>
-      {filter === "Destaques" && latestChange && <p className="brief-change">
-        <a href={`#topico-${latestChange.node_id}`}>Mudança relevante · {date(latestChange.generated_at)}</a>
+      <h2>{mode==="Gerencial"?"Por subestação":"Visão executiva"}</h2>
+      {mode==="Executiva" && !terms.length && !selectedPlace && !decisions.length && filter === "Destaques" && latestChange && <p className="brief-change">
+        <a onClick={()=>setMode("Analítica")} href={`#topico-${latestChange.node_id}`}>Mudança relevante · {date(latestChange.generated_at)}</a>
         {" "}{briefText(latestChange.important_change, 24)}
       </p>}
+      <div className="brief-tools">
+        <label className="brief-search"><Search size={17} aria-hidden="true"/>
+          <input type="search" aria-label="Buscar nos assuntos" placeholder="Assunto, equipamento, local ou responsável" value={search}
+            onChange={e=>{setSearch(e.target.value);if(!search && e.target.value && filter==="Destaques")setFilter("Todos");}}/>
+        </label>
+      {highlightsBySite.length>1&&<label className="report-place">Local <select value={selectedPlace} onChange={e=>setPlace(e.target.value)}>
+        <option value="">Todos os locais</option>{highlightsBySite.map(name=><option key={name}>{name}</option>)}
+      </select></label>}
+      {(search||selectedPlace||filter!=="Destaques")&&<button type="button" className="chat-link" onClick={()=>{setSearch("");setPlace("");setFilter("Destaques");}}>Limpar filtros</button>}
+      </div>
       <div className="brief-tabs">{Object.keys(views).map(label =>
         <button key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}>{label}</button>)}</div>
-      {highlights.length ? <ul>{highlights.slice(0, 4).map(highlight)}</ul> : <p>Sem assuntos nesta seleção.</p>}
-      {highlights.length > 4 && <details className="brief-details" key={filter}>
-        <summary>Ver mais {highlights.length - 4} nesta seleção</summary><ul>{highlights.slice(4).map(highlight)}</ul>
+      {ranked.length>0&&<small>{mode==="Gerencial"?"Até três por local e todos os bloqueios em Destaques":`Exibindo ${Math.min(limit,ranked.length)} de ${ranked.length}`} · {filter}</small>}
+      {mode==="Gerencial"&&ranked.length>0?[...stations].sort(([a],[b])=>a.localeCompare(b,"pt-BR")).map(([name,list])=>
+        <section key={name}><h3>{name} · {list.length}</h3><ul>{list.slice(0,siteLimit(list)).map(highlight)}</ul>
+          {list.length>siteLimit(list)&&<details className="brief-details"><summary>Mais {list.length-siteLimit(list)} nesta subestação</summary><ul>{list.slice(siteLimit(list)).map(highlight)}</ul></details>}</section>
+      ):highlights.length ? <ul>{highlights.slice(0, limit).map(highlight)}</ul> : <p>Nenhum assunto encontrado. Confira a busca e os filtros.</p>}
+      {mode!=="Gerencial"&&highlights.length > limit && <details className="brief-details" key={filter}>
+        <summary>Ver mais {highlights.length - limit} nesta seleção</summary><ul>{highlights.slice(limit).map(highlight)}</ul>
       </details>}
     </section>
-    <button className="button secondary brief-switch" aria-pressed={full} onClick={() => setFull(!full)}>
-      {full ? "Voltar à visão concisa" : "Abrir relatório completo"}
+    <button className="button secondary brief-switch" aria-pressed={full} onClick={() => setMode(full?"Executiva":"Analítica")}>
+      {full ? "Voltar à visão executiva" : "Abrir relatório completo"}
     </button>
     <div className="living-layout"><nav className="living-contents" aria-label="Sumário do relatório"><strong>NESTA PÁGINA</strong>{roots.map((root, index) => <div className="living-contents-group" key={root.id}><a href={`#topico-${root.id}`}><span>{String(index + 1).padStart(2, "0")}</span>{root.title}<small>{countUnder(root.id)}</small></a>{(childrenByParent.get(root.id) || []).map((child) => <a className="living-contents-child" href={`#topico-${child.id}`} key={child.id}>{child.title}</a>)}</div>)}{unclassified.length > 0 && <a href="#topico-sem-categoria">Sem categoria <small>{unclassified.length}</small></a>}</nav>
-      <article className="living-document" aria-label="Relatório completo do projeto">{roots.map((root, index) => renderNode(root, 0, index + 1))}{unclassified.length > 0 && <section className="live-node live-depth-0" id="topico-sem-categoria"><div className="live-node-heading"><div><h2>Aguardando confirmação do tópico</h2><small>{unclassified.length} assunto(s) para organizar</small></div></div>{unclassified.map((item) => topic(item, true))}</section>}{!roots.length && !unclassified.length && <div className="living-start"><h2>O relatório ainda não tem tópicos</h2><p>Crie uma estrutura ou registre a primeira informação para começar.</p><button className="button primary" onClick={onCompose}>Escrever atualização</button></div>}<footer className="living-footer">Fim do relatório · {items.length} assunto(s) · Sincronizado em {dateTime(syncedAt)}</footer></article>
+      <article className="living-document" aria-label="Relatório completo do projeto">{roots.map((root, index) => renderNode(root, 0, index + 1))}{unclassified.length > 0 && <section className="live-node live-depth-0" tabIndex={-1} id="topico-sem-categoria"><div className="live-node-heading"><div><h2>Aguardando confirmação do tópico</h2><small>{unclassified.length} assunto(s) para organizar</small></div></div>{unclassified.map((item) => topic(item, true))}</section>}{!roots.length && !unclassified.length && <div className="living-start"><h2>O relatório ainda não tem tópicos</h2><p>Crie uma estrutura ou registre a primeira informação para começar.</p><button className="button primary" onClick={onCompose}>Escrever atualização</button></div>}<footer className="living-footer">Fim do relatório · {items.length} assunto(s) · Sincronizado em {dateTime(syncedAt)}</footer></article>
     </div>
   </div>;
 }

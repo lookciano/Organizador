@@ -34,7 +34,7 @@ test('TiDB: additive migration, preserved accounts and safe ingestion', {skip:!t
  const {initializeDatabase,db}=await import('../server/db.mjs');t.after(()=>db().end());
  await t.test('migration is repeatable and preserves every existing row including password hashes',async()=>{
   await initializeDatabase();await initializeDatabase();assert.deepEqual(await snapshot(),before);
-  const [after]=await sql.query('SHOW TABLES');assert.deepEqual(after.map(r=>Object.values(r)[0]).filter(n=>!names.includes(n)).sort(),['equipment_items','item_fact_dates','item_links','item_memory_boundaries','source_observations','topic_messages','topic_presentation']);
+  const [after]=await sql.query('SHOW TABLES');assert.deepEqual(after.map(r=>Object.values(r)[0]).filter(n=>!names.includes(n)).sort(),['equipment_items','item_fact_dates','item_links','item_memory_boundaries','report_decisions','source_observations','topic_messages','topic_presentation']);
  });
  const base={existingItemId:'',nodeId:'node',title:'Reator de Ourolândia',summary:'Entrega confirmada.',location:'Ourolândia',discipline:'Elétrica',supplier:'ABC',responsible:'Maria',status:'concluido',dueDate:'',attention:false,confidence:0.98,evidence:'Em 19/11/2026 o reator foi entregue.',relation:'new',factDate:'2026-11-19'};
  const source=async id=>{await sql.execute('INSERT INTO sources (id,project_id,author_id,title,kind,body,analysis_status,created_at) VALUES (?,?,?,?,?,?,?,?)',[id,'project','owner',id,'text','Fonte sintética','pending',stamp]);return {id,author_id:'owner'};};
@@ -206,6 +206,90 @@ test('TiDB: additive migration, preserved accounts and safe ingestion', {skip:!t
   await ingest(await source('structural-new'),[{...first,title:'Cubículo QD-20',location:'Ibicoara'}]);
   const [[pending]]=await sql.execute('SELECT node_id,attention FROM items WHERE latest_source_id=?',['structural-new']);
   assert.equal(pending.node_id,null);assert.equal(pending.attention,1);
+ });
+ await t.test('report consolidation is reversible, project-scoped and invalidated by later facts',async()=>{
+  const {inspectReport,decide,currentDecisions}=await import('../server/reconciliation.mjs');
+  const [rows]=await sql.execute("SELECT * FROM items WHERE node_id='station'");
+  const item=rows[0];
+  const read=()=>sql.execute('SELECT * FROM items WHERE id=?',[item.id]).then(([r])=>r);
+  const paths=new Map([['station','Equipamentos > Ourolândia II']]);
+  const decisions=async()=>currentDecisions(sql,'project',await read(),paths);
+  const scan=await inspectReport(sql,'project');
+  const row=scan.reviews.find(r=>r.id===item.id);
+  assert.equal(row.count,2);
+  const payload={title:'Cubículo',summary:'Entrega informada. Conferir obra civil.',sources:[row]};
+  await assert.rejects(decide(db(),'legacy','owner',payload),{status:409});
+  await decide(db(),'project','owner',payload);
+  const [d]=await decisions();
+  assert.equal(d.summary,payload.summary);
+  await assert.rejects(decide(db(),'project','owner',payload),{status:409});
+  await decide(db(),'project','owner',{undo:d.id});
+  assert.deepEqual(await decisions(),[]);
+  assert.deepEqual(await read(),rows);
+  await decide(db(),'project','owner',payload);
+  await sql.execute('UPDATE items SET updated_at=? WHERE id=?',['2027-05-10T10:00:00Z',item.id]);
+  assert.deepEqual(await decisions(),[]);
+  await assert.rejects(decide(db(),'project','owner',payload),{status:409});
+ });
+ await t.test('cross-branch review keeps both original CFTV rows and honors primary order',async()=>{
+   const {inspectReport,decide,currentDecisions}=await import('../server/reconciliation.mjs');
+   const paths=new Map();
+   for(const key of ['a','b']){
+     const node='video-'+key;
+     const branch=key==='a'?'CFTV TAESA':'CFTV Grande Sertão';
+     paths.set(node,branch);
+     await sql.execute('INSERT INTO structure_nodes VALUES (?,?,?,?,?,?,?)',[node,'project',null,branch,0,0,stamp]);
+     const title='Projeto de CFTV de encaminhamento de cabos '+(key==='a'?'em':'de')+' Ourolândia II não aprovado pela ARGO';
+     await ingest(await source(node),[{...base,nodeId:node,title,location:'Ourolândia II',summary:'Em análise.',evidence:'Documento em análise.'}]);
+   }
+   const {reviews}=await inspectReport(sql,'project');
+   const pair=reviews.filter(r=>r.path.startsWith('CFTV'));
+   assert.equal(pair.length,2);
+   assert.ok(pair[0].related.includes(pair[1].id));
+   const read=async()=> (await sql.execute("SELECT * FROM items WHERE node_id IN ('video-a','video-b') ORDER BY id"))[0];
+   const before=await read();
+   await decide(db(),'project','owner',{sources:pair,title:'CFTV',summary:'Conferir parecer.'});
+   const [d]=await currentDecisions(sql,'project',before,paths);
+   assert.equal(d.sources[0].id,pair[0].id);
+   assert.deepEqual(await read(),before);
+   await decide(db(),'project','owner',{undo:d.id});
+   assert.deepEqual(await read(),before);
+ });
+ await t.test('multi-record decisions keep every source and reject commercial mismatches',async()=>{
+   const {inspectReport,decide,currentDecisions}=await import('../server/reconciliation.mjs');
+   const {prepareTopicSummaries}=await import('../server/topic-summaries.mjs');
+   const {buildStationRegistry}=await import('../server/stations.mjs');
+   const {loadLivingReportKnowledge}=await import('../server/knowledge.mjs');
+   const node={id:'review',title:'Painéis',parent_id:null,archived:0};
+   await sql.execute('INSERT INTO structure_nodes VALUES (?,?,?,?,?,?,?)',[node.id,'project',null,node.title,0,0,stamp]);
+   for(const [i,title] of ['Solução do módulo I/O','Parecer sobre o módulo IO','Desenho do DIO','Compra de DIOs'].entries()){
+     await sql.execute('INSERT INTO items (id,project_id,node_id,title,summary,location,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+       ['multi'+i,'project',node.id,title,'Aguardar definição.','Ibicoara','pendente',stamp,stamp]);
+   }
+   const [rows]=await sql.execute("SELECT * FROM items WHERE node_id='review' ORDER BY id");
+   const paths=new Map([['review','Painéis']]);
+   const {reviews}=await inspectReport(sql,'project');
+   const sources=reviews.filter(r=>r.path==='Painéis');
+   assert.equal(sources.length,3);
+   const {previewSources}=await import('../server/reconciliation.mjs');
+   const selected=await previewSources(sql,'project',sources);
+   assert.equal(selected.length,3);
+   assert.ok(selected.every(r=>r.caminho==='Painéis'&&r.local==='Ibicoara'&&r.texto==='Aguardar definição.'&&!r.id));
+   await assert.rejects(previewSources(sql,'legacy',sources),{status:409});
+   await assert.rejects(previewSources(sql,'project',[sources[0],sources[0]]),{status:409});
+   const change={sources,title:'Solução do painel',summary:'Aprovação técnica dispensada. Verificar rotas.'};
+   const {fingerprint}=await import('../server/reconciliation.mjs');
+   await assert.rejects(decide(db(),'project','owner',{...change,sources:[...sources,{id:'multi3',version:fingerprint(rows[3],'Painéis')}]}),{status:409});
+   await decide(db(),'project','owner',change);
+   const decisions=await currentDecisions(sql,'project',rows,paths);
+   assert.equal(decisions.length,1);
+   const [view]=await prepareTopicSummaries('project',[node],rows,{decisions,registry:buildStationRegistry([node])});
+   assert.equal(view.brief[0].rows.length,2);
+   assert.ok(view.brief[0].rows.some(r=>r.ids.length===3));
+   assert.ok(view.brief[0].rows.some(r=>r.title==='Compra de DIOs'));
+   await loadLivingReportKnowledge('project',sql);
+   await decide(db(),'project','owner',{undo:decisions[0].id});
+   assert.deepEqual((await sql.execute("SELECT * FROM items WHERE node_id='review' ORDER BY id"))[0],rows);
  });
  const [[user]]=await sql.execute('SELECT password_hash FROM users WHERE id=?',['owner']);assert.equal(user.password_hash,'preserve-this-hash');
 });

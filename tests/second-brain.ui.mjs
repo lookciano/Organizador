@@ -438,3 +438,82 @@ test('relatório identifica a caixa em conflito e separa os grupos do resumo exe
  assert.equal(opened,'i');
  assert.equal(document.querySelectorAll('.station-executive section').length,2);
 });
+
+test('executive prioritizes blockers, excludes internal fields and allows reviewing two records', async t=>{
+ const stamp=new Date().toISOString();
+ const items=Array.from({length:6},(_,i)=>({id:String(i),node_id:'n',title:'Painel '+i,location:i<4?'Aurora':'Horizonte',summary:'Aguardando montagem.',attention:1,status:i===5?'bloqueado':'pendente',updated_at:stamp}));
+ const reviews=items.slice(0,2).map((item,i)=>({id:item.id,path:'Caixa',version:String(i),count:1,reasons:[],stages:[],related:[String(1-i)]}));
+ let confirmed;
+ await mount(t,async(url,options)=>{
+   assert.match(String(url),/reconciliation/);
+   if(url.endsWith('/preview'))return reply({title:'Painel revisado',summary:'Aguardar a montagem.',quotes:['Aguardando','montagem']});
+   if(options.body)confirmed=JSON.parse(options.body);
+   return reply({total:6,checked:6,reviews});
+ },LivingReportView,{project:{id:'p',name:'Teste'},nodes:[{id:'n',title:'Caixa'}],items,topicSummaries:[{node_id:'n',summary:'Resumo',analysis_status:'completed',important_change:'changed_item_id: abc'}],executiveSummaries:[],syncedAt:stamp,onRefresh:async()=>{}});
+ const button=label=>[...document.querySelectorAll('button')].find(b=>b.textContent===label);
+ assert.doesNotMatch(document.body.textContent,/changed_item_id/);
+ assert.match(document.querySelector('.brief-overview li').textContent,/Painel 5/);
+ await act(()=>button('Gerencial').click());
+ assert.equal(document.querySelectorAll('.brief-overview h3').length,2);
+ await act(async()=>button('Analisar registros').click());
+ await act(()=>button('Comparar com Painel 1').click());
+ assert.equal(confirmed,undefined);
+ await act(()=>button('Usar a segunda ficha como principal').click());
+ await act(async()=>button('Sugerir síntese com IA').click());
+ assert.equal(confirmed,undefined);
+ await act(()=>button('Usar no rascunho').click());
+ assert.equal(confirmed,undefined);
+ assert.equal(document.querySelector('.report-review textarea').value,'Aguardar a montagem.');
+ await act(async()=>button('Confirmar consolidação').click());
+ assert.equal(confirmed.sources[0].id,'1');
+ assert.equal(confirmed.title,'Painel revisado');
+});
+
+test('direct link resolves the active project and opens the right box before navigation',async t=>{
+ const App=(await import(pathToFileURL(`${temporary}/app.mjs`))).default;
+ const project={id:'b',name:'Projeto sintético',role:'owner'};
+ const state={projects:[project],project,user:{email:'fixture@example.invalid'},items:[],nodes:[{id:'n',title:'Instalação local',parent_id:null}]};
+ const saved=globalThis.localStorage;
+ globalThis.localStorage=window.localStorage;
+ localStorage.setItem('organizador_project','outro');
+ window.history.replaceState(null,'','/#topico-n');
+ t.after(()=>{window.history.replaceState(null,'','/');globalThis.localStorage=saved;});
+ const calls=[];
+ await mount(t,async url=>{calls.push(url);return reply(state);},App);
+ assert.deepEqual(calls.filter(url=>url.startsWith('/api/state')),['/api/state?topicId=n']);
+ assert.equal(localStorage.getItem('organizador_project'),'b');
+ assert.equal(document.querySelector('.living-report').dataset.mode,'Por caixa');
+ assert.match(document.querySelector('#topico-n').textContent,/Instalação local/);
+});
+
+test('current brief filters by site, keeps all blockers and exposes original separately',async t=>{
+ const row={ids:['i'],title:'Painel',detail:'Rever contrato.',priority:0,reviewed:true};
+ const groups=[{name:'Alfa',rows:[row,row,row,{...row,priority:3,detail:'Aguardar teste.'}]},{name:'Beta',rows:[{...row,title:'Reator'}]}];
+ let opened;
+ await mount(t,async()=>reply({}),TopicSynthesis,{value:{node_id:'c',analysis_status:'completed',summary:'Histórico preservado.',brief:groups},open:id=>{opened=id;}});
+ assert.equal(document.querySelectorAll('.current-blocked').length,4);
+ assert.doesNotMatch(document.body.textContent,/Histórico preservado|Aguardar teste/);
+ const filter=document.querySelector('.current-brief select');
+ await act(()=>{filter.value='Alfa';filter.dispatchEvent(new window.Event('change',{bubbles:true}));});
+ assert.doesNotMatch(document.body.textContent,/Reator/);
+ await act(()=>document.querySelector('.current-brief > button').click());
+ assert.match(document.body.textContent,/Aguardar teste/);
+ await act(()=>document.querySelector('.current-site button').click());
+ assert.equal(opened,'i');
+ await act(()=>document.querySelector('.brief-original').click());
+ assert.match(document.body.textContent,/Histórico preservado/);
+});
+
+test('report search combines equipment aliases, accent-free locations and complete equipment codes',async t=>{
+ const items=['QD-17','QD-170'].map((code,i)=>({...followItem,id:String(i),title:'Transformador '+code,location:'Ourolândia II',status:'concluido'}));
+ await mount(t,async()=>reply({updates:[]}),LivingReportView,{project:{id:'p',name:'Teste'},nodes:[{id:'mount',title:'Equipamentos'}],items,topicSummaries:[],executiveSummaries:[],syncedAt:new Date().toISOString()});
+ const query=document.querySelector('input[aria-label="Buscar nos assuntos"]');
+ await input(query,'trafo QD17 ourolandia');
+ const list=document.querySelector('.brief-overview ul');
+ assert.match(list.textContent,/QD-17/);
+ assert.doesNotMatch(list.textContent,/QD-170/);
+ await input(query,'QD 170');
+ assert.match(document.querySelector('.brief-overview ul').textContent,/QD-170/);
+ await act(()=>document.querySelector('.brief-tools button').click());
+ assert.equal(query.value,'');
+});
