@@ -7,7 +7,7 @@ $('#context').insertAdjacentHTML('afterbegin',icon('M5 3h10l4 4v14H5zM9 11h6m-6 
 const art='<svg viewBox="0 0 430 124" preserveAspectRatio="xMaxYMax meet"><circle cx="260" cy="61" r="39" fill="#f4d599"/><path fill="#c8e4da" d="M0 124Q70 72 141 88T287 76T430 59V124"/><path fill="#a2cfc1" d="M58 124Q179 69 265 97T430 78V124"/><path fill="#7eb6a6" d="M185 124Q320 83 430 105V124"/><g stroke="#397e70" fill="none" stroke-width="1.4" stroke-linejoin="round"><path id="tower" d="M316 122 331 56 326 22 335 6 344 22 339 56 354 122M311 27H359L344 21H326L311 27V33M359 27V33M305 43H365L342 36H328L305 43V49M365 43V49M299 60H371L340 54H330L299 60V66M371 60V66M317 120 348 96 325 82 342 69 330 60M353 120 322 96 345 82 328 69 340 60M326 22 342 37 330 54M344 22 328 37 340 54"/><use href="#tower" transform="translate(-5 44) scale(.53)"/><path stroke-width=".8" d="M0 39Q91 88 160 62Q248 99 311 33M0 55Q80 93 157 70Q236 105 305 49M0 72Q83 96 154 79Q230 109 299 66M359 33Q399 52 430 42M365 49Q402 65 430 56M371 66Q400 79 430 71"/></g></svg>'
 let area='1',filter='',rows=[],ai=false,topic,version,loaded=false,request=0
 const latest=id=>rows.findLast(r=>r.topic===id),points=id=>latest(id)?.items||[],visible=id=>points(id).filter(x=>!filter||x.site===filter)
-const dlg=$('dialog'),box=$('textarea'),drafts={}
+const dlg=$('dialog'),box=$('dialog textarea'),drafts={}
 function groups(items,number=false){
  return [...new Set(items.map(x=>x.site))].map(s=>'<div class="group">'+esc(s)+'</div><ul>'+items.map((x,i)=>x.site===s?'<li>'+(number?'<span class="meta">#'+(i+1)+' </span>':'')+esc(x.text)+'</li>':'').join('')+'</ul>').join('')
 }
@@ -56,7 +56,7 @@ function render(){
  '<footer><button class="primary" data-open="'+area+'">'+plus+'Atualizar área</button><button data-log="'+area+'">'+clock+'Histórico</button></footer></section>'+
  (area==='6'?projectPanel():ids.length?'<div class="flex"><h2>Itens da área</h2><span class="meta right">'+ids.length+' itens</span></div><div class="list">'+ids.map(id=>'<article><div class="flex"><button class="topic" data-open="'+id+'"><span class="num">'+number[id]+'</span>'+names[id]+'</button><button class="right icon" aria-label="Histórico de '+names[id]+'" data-log="'+id+'">'+clock+'</button><button class="icon" aria-label="Atualizar '+names[id]+'" data-open="'+id+'">'+plus+'</button></div>'+(visible(id).length?'<div class="points">'+groups(visible(id))+'</div>':'')+'</article>').join('')+'</div>':'')
  if(area==='6')$('#projectQuery').oninput=e=>{query=e.target.value;$('#tree').innerHTML=tree()}
- $('select').onchange=e=>{filter=e.target.value;lotFilter='';render()}
+ $('#report select').onchange=e=>{filter=e.target.value;lotFilter='';render()}
 }
 function editor(id,history=false){
  topic=id;version=latest(id)?.seq||0
@@ -101,7 +101,7 @@ async function sync(){
  if(changed)render()
  }catch(e){$('#status').textContent='Sem conexão';if(!loaded)$('#report').textContent=e.message}
 }
-$('form').onsubmit=async e=>{
+$('dialog form').onsubmit=async e=>{
  e.preventDefault()
  if(!box.value.trim()||!loaded)return
  $('#send').disabled=true;$('#close').disabled=true;box.readOnly=true;dlg.oncancel=e=>e.preventDefault()
@@ -118,3 +118,89 @@ $('form').onsubmit=async e=>{
 render();sync();setInterval(()=>{if(!document.hidden)sync()},12000)
 
 $('#back').onclick=()=>location.assign('/')
+
+const incoming=$('#incoming'), choice=$('#choice'), destination=$('#destination')
+const notice=$('#notice'), savedButton=$('#showSaved')
+let routing=false,savedId=''
+const destinationPath=id=>[names[parent[id]],parent[id]===id?'':projectNodes[id]?.path||names[id]].filter(Boolean).join(' → ')
+const routes=Object.keys(names).filter(id=>id!=='0').sort((a,b)=>number[a].localeCompare(number[b],'pt',{numeric:true}))
+destination.innerHTML='<option value="">Selecione o destino</option>'+routes.map(id=>'<option value="'+id+'">'+esc(destinationPath(id))+'</option>').join('')
+function feedback(message,problem=false){
+ notice.classList.toggle('problem',problem)
+ notice.textContent=message
+}
+function pending(value){
+ routing=value
+ incoming.readOnly=value
+ for(const control of document.querySelectorAll('#inbox button,#inbox select'))control.disabled=value
+ $('#accept').disabled=value||!destination.value
+}
+function resetInput(){
+ choice.hidden=true
+ $('#startActions').hidden=false
+ savedButton.hidden=true
+ destination.value=''
+ feedback('')
+}
+function targetChanged(){
+ const id=destination.value
+ $('#targetPath').textContent=id?'Registrar em '+destinationPath(id)+'?':''
+ $('#accept').disabled=routing||!id
+}
+function suggest(id,question){
+ savedButton.hidden=true
+ choice.hidden=false
+ $('#startActions').hidden=true
+ destination.value=id
+ feedback(question||(!id?'Escolha o local da atualização.':''))
+ targetChanged()
+}
+async function postReport(endpoint,body){
+ const response=await fetch('/relatorio-vivo/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ const data=await response.json()
+ if(!response.ok)throw Object.assign(Error(data.error||'Não foi possível concluir a solicitação.'),{status:response.status})
+ return data
+}
+async function submitInput(confirmed){
+ if(routing||!loaded){if(!loaded)feedback('Aguarde a conexão com o relatório.',true);return}
+ const msg=incoming.value.trim()
+ if(!msg){feedback('Escreva a atualização antes de enviar.',true);incoming.focus();return}
+ let id=confirmed?destination.value:''
+ savedButton.hidden=true
+ pending(true)
+ try{
+   if(!confirmed){
+     feedback('Identificando o destino…')
+     const result=await postReport('route',{msg})
+     id=routes.includes(result.id)?result.id:''
+     if(result.decision!=='save'||!id){suggest(id,result.question);return}
+   }
+   if(!id){suggest('','Escolha o destino da informação.');return}
+   feedback('Atualizando '+destinationPath(id)+'…')
+   await postReport('api',{id,msg,version:latest(id)?.seq||0})
+   savedId=id
+   incoming.value=''
+   resetInput()
+   feedback('Registrado em '+destinationPath(id)+'.')
+   savedButton.hidden=false
+   await sync()
+ }catch(error){
+   if(error.status===409)await sync()
+   if(id&&!choice.hidden)targetChanged()
+   if(id&&choice.hidden)suggest(id,'')
+   feedback(error.status?error.message:'Conexão interrompida. Confira o histórico antes de reenviar.',true)
+ }finally{pending(false)}
+}
+$('#inbox').onsubmit=e=>{e.preventDefault();if(choice.hidden)submitInput(false)}
+$('#manual').onclick=()=>{suggest('','');destination.focus()}
+$('#accept').onclick=()=>submitInput(true)
+$('#editInput').onclick=()=>{resetInput();incoming.focus()}
+$('#cancelInput').onclick=()=>{incoming.value='';resetInput();feedback('Entrada cancelada. Nada foi registrado.')}
+incoming.oninput=()=>{if(!routing)resetInput()}
+destination.onchange=targetChanged
+savedButton.onclick=()=>{
+ area=parent[savedId];query='';filter='';lotFilter='';$('#search').value=''
+ if(projectNodes[savedId])expanded.add(savedId.split('.').slice(0,2).join('.'))
+ render()
+ editor(savedId,true)
+}

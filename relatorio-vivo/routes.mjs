@@ -1,3 +1,4 @@
+import {routeMessage} from './routing.mjs'
 import {readFileSync} from 'node:fs'
 import {gunzipSync} from 'node:zlib'
 import {structure} from './structure.mjs'
@@ -85,6 +86,20 @@ export function registerReport(app,{db,requireUser,run,analyze,env=process.env})
   app.get(base+'/api',...middleware,run(async(req,res)=>{
     const [rows]=await db().execute(select+' ORDER BY seq',[req.reportScope])
     res.json({rows:disciplineHistory(rows.map(unpack),report.legacy),ai:active()})
+  }))
+  // Classification is read-only. All writes still use the versioned topic endpoint.
+  app.post(base+'/route',...middleware,run(async(req,res)=>{
+    const msg=req.body?.msg
+    if(!req.is('application/json')||typeof msg!=='string'||!msg.trim()||msg.length>6000)
+      return res.status(400).json({error:'Digite uma atualização de até 6.000 caracteres.'})
+    if(!active())return res.status(503).json({error:'IA não configurada. Nenhum registro criado.'})
+    const [rows]=await db().execute(select+" AND topic=? ORDER BY seq DESC LIMIT 1",[req.reportScope,'0'])
+    try{
+      const context=rows.length?unpack(rows[0]).items:[]
+      res.json(await routeMessage(analyze,report.tree,msg.trim(),context))
+    }catch{
+      res.status(502).json({error:'Não consegui identificar o destino. Tente novamente ou escolha o local.'})
+    }
   }))
   app.post(base+'/api',...middleware,run(async(req,res)=>{
     const {id,msg,version}=req.body||{}

@@ -11,8 +11,24 @@
 #tree .meta{white-space:nowrap}.discipline{margin-left:24px!important}.discipline summary b{font-size:15px}.actions{margin:0 0 12px 22px;color:var(--green)}.leaf{margin-left:28px;border-top:1px solid #edf1ef;padding:6px 0}.leaf .topic{font-size:15px;font-weight:500}.leaf .flex{gap:2px}.notes{margin:4px 0 14px 28px;overflow-wrap:anywhere}.station>.notes{margin-top:12px}
 @media(max-width:640px){#tree summary{font-size:15px;gap:4px}#tree .meta{display:none}.discipline,.leaf{margin-left:10px!important}.actions{margin-left:0;gap:0}.actions button{padding:8px 6px}}
 .lotbar{display:flex;gap:5px;margin:12px 0;flex-wrap:wrap}.lotbar button{background:#f1f6f4;color:#345a4f}.lotbar button[aria-pressed=true]{background:var(--green);color:white}.lot{font-size:17px;color:var(--green);margin:26px 0 10px}.scope{font-size:14px;margin:14px 0 0 26px;padding:6px 10px;color:var(--green);background:#eaf5f1;font-weight:650}
+
+#inbox{margin:0 0 22px;border:1px solid #c8ded5;border-radius:14px;padding:15px 18px;background:#fbfdfc}
+#inbox [hidden]{display:none}#inbox textarea{min-height:52px;margin:8px 0 0;background:white;display:block}
+#inbox .flex{flex-wrap:wrap;gap:8px}#inbox small{flex:1 1 200px}#inbox button{justify-content:center}
+#inbox select{max-width:100%;width:100%;margin:8px 0 10px}
+#inbox .inActions{margin-top:10px}#notice:not(:empty){margin-top:12px;color:#075947;overflow-wrap:anywhere}
+#notice.problem:not(:empty){color:#983911}#targetPath{overflow-wrap:anywhere;font-size:15px;margin-top:8px;font-weight:600}
+#inbox h2{font-size:17px}#inbox #showSaved{color:#07644f;text-decoration:underline}
+@media(max-width:600px){#inbox{padding:12px}#inbox small{flex-basis:100%}#inbox button{padding:8px 10px}}
 </style>
 <div id="shade"></div><aside><header><svg width="41" height="41" viewBox="0 0 42 42"><rect width="42" height="42" rx="12" fill="#006855"/><path d="M13 34 21 7 29 34 M10 16H32L21 11 10 16M8 23H34L21 17 8 23M14 32 26 23M28 32 16 23" fill="none" stroke="white" stroke-width="1.5"/></svg><b>Grande Sertão<small>Relatório vivo</small></b></header><label id="find"><input id="search" type="search" placeholder="Buscar tópico" aria-label="Buscar tópico"></label><h4>Áreas do projeto</h4><nav></nav><button id="context">Contexto do projeto</button><button id="back">Voltar ao Organizador</button></aside>
-<main><div class="bar"><button id="menu" aria-label="Alternar menu"></button>Relatório vivo <i> / </i><b>Grande Sertão</b><span class="right" id="status">Carregando</span></div><div class="wrap"><div id="report"></div></div></main>
+<main><div class="bar"><button id="menu" aria-label="Alternar menu"></button>Relatório vivo <i> / </i><b>Grande Sertão</b><span class="right" id="status">Carregando</span></div><div class="wrap"><form id="inbox">
+<div class="flex"><h2>Entrada geral</h2></div>
+<textarea id="incoming" rows="2" maxlength="6000" required aria-label="Entrada geral" placeholder="Escreva a atualização sem precisar escolher o tópico…"></textarea>
+<div class="flex inActions" id="startActions"><small>A IA registra no tópico identificado. Se houver dúvida, pede sua confirmação.</small><button type="button" id="manual">Escolher destino</button><button class="primary" id="classify">Enviar</button></div>
+<div id="notice" role="status" aria-live="polite"></div>
+<div id="choice" hidden><div id="targetPath"></div><select id="destination" aria-label="Escolher destino"></select>
+<div class="flex"><button type="button" id="editInput">Rever mensagem</button><button type="button" id="cancelInput">Cancelar</button><button type="button" class="primary right" id="accept">Confirmar e registrar</button></div></div>
+<button type="button" id="showSaved" hidden>Ver registro</button></form><div id="report"></div></div></main>
 <dialog><form><div class="flex"><h2 id="title"></h2><button class="right" id="close" type="button" aria-label="Fechar">✕</button></div><div id="current"></div><textarea required maxlength="6000" placeholder="Escreva uma atualização ou correção…" aria-label="Atualização ou correção"></textarea><small id="help"></small><footer><span class="error" role="alert"></span><button class="primary right" id="send">Enviar</button></footer></form><details><summary>Histórico</summary><div id="history"></div></details></dialog>
 <script type=module>/*JS*/</script></html>

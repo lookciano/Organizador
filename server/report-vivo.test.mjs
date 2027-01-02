@@ -26,6 +26,12 @@ test('acesso, contexto, histórico, correção e disputa de versões',async t=>{
  }})
  const analyze=async({content})=>{
    const data=JSON.parse(content[0].text)
+   if(data.destinos){
+     assert.ok(data.destinos.some(d=>d.id==='6.T.CIV'))
+     assert.ok(!data.destinos.some(d=>d.id==='0'))
+     assert.equal(data.contexto[0].text,'contexto')
+     return {id:'6.T.CIV',decision:'confirm',question:'É a disciplina civil?'}
+   }
    if(data.mensagem==='dúvida')return {question:'Qual fato?'}
    if(data.mensagem==='erro')throw Error('private')
    if(data.mensagem==='corrigir'){
@@ -47,6 +53,14 @@ test('acesso, contexto, histórico, correção e disputa de versões',async t=>{
  assert.equal((await fetch(api,{headers:{user:'other'}})).status,200)
  assert.equal((await send('antigo',0,'6.T.CIV.1')).status,400)
  assert.equal((await send('contexto',0,'0')).status,201)
+ const route=api.replace(/api$/,'route')
+ const input={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({msg:'projeto civil'})}
+ assert.equal((await fetch(route,input)).status,401)
+ input.headers.user=env.BOOTSTRAP_EMAIL
+ const proposal=await (await fetch(route,input)).json()
+ assert.equal(proposal.decision,'confirm')
+ assert.equal(proposal.id,'6.T.CIV')
+ assert.equal(rows.length,1)
  assert.equal((await send('antes')).status,201)
  assert.equal((await send('corrigir',2)).status,201)
  assert.equal((await send('antes',2)).status,409)
