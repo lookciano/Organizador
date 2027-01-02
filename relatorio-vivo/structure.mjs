@@ -21,11 +21,11 @@ const stations=['Ceará Mirim II','Ourolândia II','Pau Ferro','Garanhuns II','J
 const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/ouruland/g,'ouroland').replace(/[^a-z0-9]+/g,' ').trim()
 const projectNodes={}
 const projectSites=[]
-for(const [i,p] of projects.entries()){
+for(const p of projects){
  const site=p.site==='Jussiape'?p.site+' · '+p.lot:p.site
  const sid='6.'+p.code.split(' ')[1]
- function node(id,label,num,path,source=0){
-   const n={id,label,num,path,source,site,code:p.code,lot:p.lot,children:[]}
+ function node(id,label,num,path){
+   const n={id,label,num,path,site,code:p.code,lot:p.lot,children:[]}
    projectNodes[id]=n
    return n
  }
@@ -34,19 +34,11 @@ for(const [i,p] of projects.entries()){
  const station=node(sid,site,'5.'+lot.slice(-1)+'.'+index,lot+' / '+p.code+' · '+p.site)
  station.tie=ties[p.code]||''
  projectSites.push(station)
- for(const [j,[key,entries]] of Object.entries(p.groups).entries()){
+ for(const [j,key] of Object.keys(p.groups).entries()){
    const title=key+' · '+disciplines[key]
    const group=node(sid+'.'+key,title,station.num+'.'+(j+1),station.path+' / '+title)
    station.children.push(group)
-   let scope=p.code==='SE JUS2'?'Grande Sertão':''
-   for(const [k,[row,label]] of entries.entries()){
-     const repeated=entries.some(([r,t])=>r!==row&&t.toLowerCase()===label.toLowerCase())
-     const title=label+(repeated?' · linha '+row:'')
-     if(p.code==='SE JUS2'&&label==='TAESA')scope='Doação à TAESA'
-     const leaf=node(group.id+'.'+row,title,group.num+'.'+(k+1),group.path+(scope?' / '+scope:'')+' / '+title,row)
-     leaf.scope=scope
-     group.children.push(leaf)
-   }
+
  }
 }
 

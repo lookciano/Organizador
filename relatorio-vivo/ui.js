@@ -20,20 +20,13 @@ function tree(){
    return '<button class="icon" aria-label="Histórico de '+esc(n.label)+'" data-log="'+n.id+'">'+clock+'</button><button class="icon" aria-label="Atualizar '+esc(n.label)+'" data-open="'+n.id+'">'+plus+'</button>'
  }
  function branch(n){
-   let lastScope=''
-   const sub=n.children.map(child=>{
-     const body=branch(child)
-     if(!body||!child.scope||lastScope===child.scope)return body
-     lastScope=child.scope
-     return '<div class="scope">'+esc(child.scope)+'</div>'+body
-   }).join('')
+   const sub=n.children.map(branch).join('')
    if(!sub&&!found(n))return ''
    const updates=visible(n.id)
    const notes=updates.length?'<ul class="notes">'+updates.map(x=>'<li>'+esc(x.text)+'</li>').join('')+'</ul>':''
-   if(n.source)return '<div class="leaf"><div class="flex"><button class="topic" data-open="'+n.id+'">'+esc(n.label)+'</button><span class="right"></span>'+controls(n)+'</div>'+notes+'</div>'
-   const site=n.id.split('.').length===2
-   const title=site?esc(n.code)+' · '+esc(n.site)+(n.tie?'<small>'+esc(n.tie)+'</small>':''):esc(n.label)
-   return '<details class="'+(site?'station':'discipline')+'" data-node="'+n.id+'" '+(expanded.has(n.id)||q||site&&filter?'open':'')+'><summary><span class="num">'+n.num+'</span><b>'+title+'</b><span class="right meta">'+n.children.length+(site?' disciplinas':' itens')+'</span></summary>'+notes+'<div class="flex actions"><button data-open="'+n.id+'">'+plus+(site?'Atualizar subestação':'Atualizar disciplina')+'</button><button data-log="'+n.id+'">'+clock+'Histórico</button></div>'+sub+'</details>'
+   if(!n.children.length)return '<div class="leaf discipline"><div class="flex"><button class="topic" data-open="'+n.id+'"><span class="num">'+n.num+'</span>'+esc(n.label)+'</button><span class="right"></span>'+controls(n)+'</div>'+notes+'</div>'
+   const title=esc(n.code)+' · '+esc(n.site)+(n.tie?'<small>'+esc(n.tie)+'</small>':'')
+   return '<details class="station" data-node="'+n.id+'" '+(expanded.has(n.id)||q||filter?'open':'')+'><summary><span class="num">'+n.num+'</span><b>'+title+'</b><span class="right meta">'+n.children.length+' disciplinas</span></summary>'+notes+'<div class="flex actions"><button data-open="'+n.id+'">'+plus+'Atualizar subestação</button><button data-log="'+n.id+'">'+clock+'Histórico</button></div>'+sub+'</details>'
  }
  const content=Object.entries(lots).map(([lot,key])=>{
    if(lotFilter&&lotFilter!==lot)return ''
@@ -43,7 +36,7 @@ function tree(){
  return content||(filter==='Geral'?'<p>Os registros gerais ficam no resumo da área.</p>':'<p>Nenhum item encontrado para essa seleção.</p>')
 }
 function projectPanel(){
- return '<div class="flex"><h2>Subestações por lote</h2></div><div class="lotbar">'+[['','Todos'],...Object.entries(lots)].map(([id,key])=>'<button data-lot="'+id+'" aria-pressed="'+(lotFilter===id)+'">'+key+'</button>').join('')+'</div><label class="treeSearch"><input id="projectQuery" type="search" value="'+esc(query)+'" placeholder="Buscar subestação, disciplina ou subitem" aria-label="Pesquisar projetos construtivos"></label><div id="tree">'+tree()+'</div>'
+ return '<div class="flex"><h2>Subestações por lote</h2></div><div class="lotbar">'+[['','Todos'],...Object.entries(lots)].map(([id,key])=>'<button data-lot="'+id+'" aria-pressed="'+(lotFilter===id)+'">'+key+'</button>').join('')+'</div><label class="treeSearch"><input id="projectQuery" type="search" value="'+esc(query)+'" placeholder="Buscar subestação ou disciplina" aria-label="Pesquisar projetos construtivos"></label><div id="tree">'+tree()+'</div>'
 }
 document.addEventListener?.('toggle',e=>{
  const id=e.target.dataset?.node
