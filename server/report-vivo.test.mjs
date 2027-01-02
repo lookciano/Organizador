@@ -23,9 +23,11 @@ test('acesso, contexto, histórico, correção e disputa de versões',async t=>{
    const [scope,topic,prev,msg,author,time,summary]=args
    if(rows.some(r=>r.prev===prev&&r.topic===topic))throw Object.assign(Error(),{code:'ER_DUP_ENTRY'})
    rows.push({seq:rows.length+1,scope,topic,prev,msg,author,time,summary})
+   return [{insertId:rows.length}]
  }})
  const analyze=async({content})=>{
    const data=JSON.parse(content[0].text)
+   if(data.passagens)return {items:[{id:'6.T.CIV',text:'Teste: fundações pendentes',source:1,decision:'confirm'}]}
    if(data.destinos){
      assert.ok(data.destinos.some(d=>d.id==='6.T.CIV'))
      assert.ok(!data.destinos.some(d=>d.id==='0'))
@@ -60,6 +62,12 @@ test('acesso, contexto, histórico, correção e disputa de versões',async t=>{
  const proposal=await (await fetch(route,input)).json()
  assert.equal(proposal.decision,'confirm')
  assert.equal(proposal.id,'6.T.CIV')
+ const doc=api.replace(/api$/,'document')
+ const documentRequest={...input,body:JSON.stringify({blocks:[{ref:'Página 1',text:'Fundações'}]})}
+ assert.equal((await fetch(doc,{...documentRequest,headers:{'Content-Type':'application/json'}})).status,401)
+ assert.equal((await fetch(doc,input)).status,400)
+ const {items}=await (await fetch(doc,documentRequest)).json()
+ assert.equal(items[0].id,'6.T.CIV')
  assert.equal(rows.length,1)
  assert.equal((await send('antes')).status,201)
  assert.equal((await send('corrigir',2)).status,201)

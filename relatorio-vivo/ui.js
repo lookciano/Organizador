@@ -65,7 +65,7 @@ function editor(id,history=false){
  $('#help').textContent=(ai&&id!=='0')?'Escreva naturalmente, inclusive para corrigir registros anteriores.':'O contexto orienta a IA em todos os tópicos.'
  if(projectNodes[id])$('#help').textContent='Subestação definida pelo item. '+(ai?'Escreva uma atualização ou correção.':'Um ponto por linha. Exemplo: Corrija #1 para entrega em 20/12.')
  box.value=drafts[id]||''
- $('.error').textContent=''
+ $('dialog .error').textContent=''
  $('dialog details').open=history
  const logs=key=>rows.filter(r=>r.topic===key).reverse().map(r=>'<div class="log"><small>'+esc(r.author)+' · '+new Date(r.time).toLocaleString('pt-BR')+'</small>'+esc(r.msg)+'</div>').join('')
  const archive=projectNodes[id]?.archive
@@ -112,7 +112,7 @@ $('dialog form').onsubmit=async e=>{
  if(r.status===409){drafts[topic]=box.value;await sync();editor(topic)}
  if(!r.ok)throw Error(data.error)
  box.value='';dlg.close();if(!projectNodes[topic]){filter='';lotFilter=''}await sync();render()
- }catch(e){$('.error').textContent=e.message}
+ }catch(e){$('dialog .error').textContent=e.message}
  finally{$('#send').disabled=false;$('#close').disabled=false;box.readOnly=false;dlg.oncancel=null}
 }
 render();sync();setInterval(()=>{if(!document.hidden)sync()},12000)

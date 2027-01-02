@@ -1,4 +1,4 @@
-import {routeMessage} from './routing.mjs'
+import {routeMessage,routeDocument,validBlocks} from './routing.mjs'
 import {readFileSync} from 'node:fs'
 import {gunzipSync} from 'node:zlib'
 import {structure} from './structure.mjs'
@@ -26,7 +26,7 @@ export function loadReport(encoded){
   }
   const data=JSON.stringify(config).replaceAll('<','\\u003c')
   const script=read('structure.mjs').replace('export function','function')+
-    '\nconst {names,order,children,parent,number,stations,norm,projectNodes,projectSites,lots,ties}=structure('+data+')\n'+read('ui.js')
+    '\nconst {names,order,children,parent,number,stations,norm,projectNodes,projectSites,lots,ties}=structure('+data+')\n'+read('ui.js')+'\n'+read('imports.js')
   return {tree,legacy,html:read('index.html').replace('/*JS*/',()=>script)}
 }
 
@@ -101,6 +101,20 @@ export function registerReport(app,{db,requireUser,run,analyze,env=process.env})
       res.status(502).json({error:'Não consegui identificar o destino. Tente novamente ou escolha o local.'})
     }
   }))
+  app.post(base+'/document',...middleware,run(async(req,res)=>{
+    const {blocks,previous=''}=req.body||{}
+    if(!req.is('application/json')||!validBlocks(blocks)||typeof previous!=='string'||previous.length>1500)
+      return res.status(400).json({error:'Trecho de documento inválido ou muito grande.'})
+    if(!active())return res.status(503).json({error:'A IA está indisponível. Nenhuma alteração salva.'})
+    const [rows]=await db().execute(select+" AND topic=? ORDER BY seq DESC LIMIT 1",[req.reportScope,'0'])
+    try{
+      const context=rows.length?unpack(rows[0]).items:[]
+      const items=await routeDocument(analyze,report.tree,blocks,context,previous)
+      res.json({items})
+    }catch{
+      res.status(502).json({error:'A IA não concluiu este trecho. Tente novamente ou divida o documento.'})
+    }
+  }))
   app.post(base+'/api',...middleware,run(async(req,res)=>{
     const {id,msg,version}=req.body||{}
     if(!req.is('application/json')||typeof id!=='string'||!Object.hasOwn(report.tree.names,id)||
@@ -123,12 +137,12 @@ export function registerReport(app,{db,requireUser,run,analyze,env=process.env})
     }
     if(result.question)return res.status(422).json({error:result.question})
     try{
-      await db().execute('INSERT INTO rv_entries(scope_id,topic,previous_seq,msg,author,recorded,summary) VALUES(?,?,?,?,?,?,?)',
+      const [insert]=await db().execute('INSERT INTO rv_entries(scope_id,topic,previous_seq,msg,author,recorded,summary) VALUES(?,?,?,?,?,?,?)',
         [req.reportScope,id,version,msg.trim(),req.user.email,Date.now(),JSON.stringify(result.items)])
+      return res.status(201).json({ok:true,seq:insert.insertId})
     }catch(e){
       if(e.code==='ER_DUP_ENTRY')return conflict(res)
       throw e
     }
-    res.status(201).json({ok:true})
   }))
 }

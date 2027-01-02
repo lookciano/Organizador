@@ -20,15 +20,38 @@
 #notice.problem:not(:empty){color:#983911}#targetPath{overflow-wrap:anywhere;font-size:15px;margin-top:8px;font-weight:600}
 #inbox h2{font-size:17px}#inbox #showSaved{color:#07644f;text-decoration:underline}
 @media(max-width:600px){#inbox{padding:12px}#inbox small{flex-basis:100%}#inbox button{padding:8px 10px}}
+
+#attach{color:var(--green);background:#e7f3ee;border:1px solid #cde4da}
+#importPanel [hidden]{display:none!important}#importPanel{padding:18px;overflow-wrap:anywhere}
+#importPanel h2{min-width:0;flex:1}#fileTools{margin-top:12px;flex-wrap:wrap}#fileStatus{margin:8px 0}#warnings,.proposal .doubt{color:#884715}
+#fileProgress{width:100%;accent-color:var(--green)}.proposal{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}
+.proposal label{padding:0;border:0;color:inherit;font-size:14px;cursor:pointer}.proposal input{width:18px;height:18px;accent-color:var(--green)}
+.proposal select{max-width:100%;width:100%;margin-top:8px}
+.proposal textarea{font-size:15px;min-height:72px;margin:8px 0 0}
+.proposal details{margin-top:6px}.proposal pre{font:14px/1.5 system-ui;white-space:pre-wrap;background:#f5f8f7;padding:12px;max-height:210px;overflow:auto}
+.proposal .done{color:var(--green);font-weight:600}#paging{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
 </style>
 <div id="shade"></div><aside><header><svg width="41" height="41" viewBox="0 0 42 42"><rect width="42" height="42" rx="12" fill="#006855"/><path d="M13 34 21 7 29 34 M10 16H32L21 11 10 16M8 23H34L21 17 8 23M14 32 26 23M28 32 16 23" fill="none" stroke="white" stroke-width="1.5"/></svg><b>Grande Sertão<small>Relatório vivo</small></b></header><label id="find"><input id="search" type="search" placeholder="Buscar tópico" aria-label="Buscar tópico"></label><h4>Áreas do projeto</h4><nav></nav><button id="context">Contexto do projeto</button><button id="back">Voltar ao Organizador</button></aside>
 <main><div class="bar"><button id="menu" aria-label="Alternar menu"></button>Relatório vivo <i> / </i><b>Grande Sertão</b><span class="right" id="status">Carregando</span></div><div class="wrap"><form id="inbox">
-<div class="flex"><h2>Entrada geral</h2></div>
+<div class="flex"><h2>Entrada geral</h2><button id="attach" title="DOCX, PDF, XLSX, JPG, PNG ou WebP · até 20 MB" type="button" class="right" aria-controls="importPanel"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 11 11 20a6 6 0 0 1-8-9l9-9a4 4 0 1 1 6 6L9 17a2 2 0 1 1-3-3l8-8"/></svg>Anexar arquivo</button><input type="file" hidden id="upload" accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp"></div>
 <textarea id="incoming" rows="2" maxlength="6000" required aria-label="Entrada geral" placeholder="Escreva a atualização sem precisar escolher o tópico…"></textarea>
 <div class="flex inActions" id="startActions"><small>A IA registra no tópico identificado. Se houver dúvida, pede sua confirmação.</small><button type="button" id="manual">Escolher destino</button><button class="primary" id="classify">Enviar</button></div>
 <div id="notice" role="status" aria-live="polite"></div>
 <div id="choice" hidden><div id="targetPath"></div><select id="destination" aria-label="Escolher destino"></select>
 <div class="flex"><button type="button" id="editInput">Rever mensagem</button><button type="button" id="cancelInput">Cancelar</button><button type="button" class="primary right" id="accept">Confirmar e registrar</button></div></div>
-<button type="button" id="showSaved" hidden>Ver registro</button></form><div id="report"></div></div></main>
+<button type="button" id="showSaved" hidden>Ver registro</button></form>
+<section id="importPanel" aria-label="Importação de arquivo" hidden>
+<div class="flex"><h2 id="filename"></h2><button class="right" id="dismissFile">Cancelar</button></div>
+<div id="fileStatus" role="status" aria-live="polite"></div>
+<progress id="fileProgress" hidden></progress>
+<small id="warnings"></small>
+<div id="fileTools" class="flex">
+<button id="analyzeFile" class="primary">Analisar com IA</button>
+<button id="toggleSelection" hidden>Desmarcar todos</button>
+<button id="applyFile" class="primary right" hidden>Registrar selecionados</button>
+</div>
+<div id="proposals"></div>
+<div class="flex" id="paging" hidden><button id="prevPage">Anterior</button><small id="pageCount"></small><button id="nextPage" class="right">Próxima</button></div>
+</section><div id="report"></div></div></main>
 <dialog><form><div class="flex"><h2 id="title"></h2><button class="right" id="close" type="button" aria-label="Fechar">✕</button></div><div id="current"></div><textarea required maxlength="6000" placeholder="Escreva uma atualização ou correção…" aria-label="Atualização ou correção"></textarea><small id="help"></small><footer><span class="error" role="alert"></span><button class="primary right" id="send">Enviar</button></footer></form><details><summary>Histórico</summary><div id="history"></div></details></dialog>
 <script type=module>/*JS*/</script></html>
