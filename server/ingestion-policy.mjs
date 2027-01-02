@@ -1,3 +1,4 @@
+import {relatedSubject,stages,withdrawn} from './subject-identity.mjs';
 export const normalized = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 // Aliases retrieve candidates only. They never authorize a database update.
 const aliases = new Map([
@@ -37,7 +38,7 @@ export function similarSubject(a,b) {
   const numbers = title => normalized(title).match(/\d+/g)?.join(' ') || '';
   if(numbers(a.title) && numbers(b.title) && numbers(a.title)!==numbers(b.title))return false;
   if(left.size && right.size && !overlap(left,right))return false;
-  if(normalized(a.title)===normalized(b.title))return true;
+  if(normalized(a.title)===normalized(b.title)||relatedSubject(a,b))return true;
   const x=terms(a.title), y=terms(b.title);
   if(x.size && x.size===y.size && overlap(x,y)===x.size)return true;
   return Boolean(overlap(left,codes([b.title,b.summary].join('\n'))) || overlap(right,codes(a.summary)));
@@ -84,12 +85,16 @@ export function stateConflict(old,entry){
   if(!old)return '';
   const before=normalized(old.summary);
   const after=normalized(entry.summary);
-  const delivered=text=>/\b(entregue|entregues|recebido|recebida|chegou|entrega confirmada)\b/.test(text)&&!/(nao|nunca) (foi |foram )?(entregue|recebid|chegou)/.test(text);
+  const delivered=text=>stages(text).includes('Entrega informada');
   if(before===after&&old.status===entry.status)return '';
+  if(withdrawn(before)&&!withdrawn(after)&&/\b(aguarda aprovacao|aguardando aprovacao|pendente de aprovacao|comprar|deve adquirir|aguarda cotacao|aprovar)\b/.test(after))
+    return 'A solução anterior foi descartada. Confirme se foi retomada ou se a compra pertence a outro escopo.';
   if(delivered(before)&&!delivered(after)&&/\b(em transporte|em fabricacao|entrega prevista|previsao de entrega|aguarda entrega|nao entregue|falta entregar)\b/.test(after))
     return 'Há entrega registrada para este assunto. A previsão é de outro lote ou corrige o recebimento?';
   if(entry.status==='concluido'&&/\b(aguardando|falta|pendente|depende de|ainda nao)\b/.test(after)&&!/\b(sem pendencias|nao falta|nada pendente)\b/.test(after))
     return 'O texto ainda indica uma dependência. Qual etapa foi concluída e qual continua aberta?';
+  if(/\b(aprovado|aprovada)\b/.test(before)&&!before.includes('nao aprovad')&&/pendente de analise|aguarda aprovacao|aguardando aprovacao/.test(after))
+    return 'Existe uma aprovação registrada. A análise se refere a outra revisão?';
   if(old.status==='concluido'&&entry.status==='informativo'&&after!==before)
     return 'O assunto está concluído. Esta informação altera a conclusão?';
   return '';

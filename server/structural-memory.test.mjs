@@ -71,3 +71,19 @@ test('deployment preserves completed legacy summaries until inputs change',async
     assert.equal(summaryRevision(old,changed),summaryRevision(null,changed));
   }
 });
+
+test('the report finds the transport/receipt pair and CFTV across branches without moving them',async()=>{
+ const {relatedSubject,stableTitle,auditFacts}=await import('./subject-identity.mjs');
+ const a={title:'Cubículo de Ourolândia: fabricação e entregas pendentes',node_id:'n',location:'Ourolândia'};
+ const b={...a,title:'Currículo de Ourolândia entregue, montagem pendente da conclusão da obra civil'};
+ assert.ok(relatedSubject(a,b));
+ assert.equal(stableTitle(b.title),'Cubículo de Ourolândia');
+ const title='Projeto de CFTV de encaminhamento de cabos em Ourolândia II não aprovado pela ARGO';
+ const paths=new Map([['a','Sistemas > CFTV — TAESA'],['b','Sistemas > CFTV — Grande Sertão']]);
+ const items=[{...a,id:'a',node_id:'a',title},{...a,id:'b',node_id:'b',title:title.replace(' em ',' de ')}];
+ const hints=reviewMemory(items,paths,registry);
+ for(const id of ['a','b'])assert.match(hints.get(id),/Possível duplicidade/);
+ assert.equal(relatedSubject({...a,title:'Painel QD-17'}, {...b,title:'Painel QD-18'}),false);
+ assert.equal(auditFacts({title:'Diagrama pendente de análise',summary:'Diagrama aprovado pela ARGO.'}).length,1);
+ assert.equal(auditFacts({title:'Cubículo',summary:'Em transporte.'},[{summary:'Entregue.'}]).length,1);
+});

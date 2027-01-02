@@ -1,3 +1,4 @@
+import {buildBrief,readBullets} from './report-brief.mjs';
 import { applyMemoryBoundaries, inheritedPresentation, presentationChangedSince } from './topic-conversation-policy.mjs';
 import { createHash } from 'node:crypto';
 import { db } from './db.mjs';
@@ -185,12 +186,12 @@ function drain() {
   }
 }
 
-export async function prepareTopicSummaries(projectId, nodes, items) {
+export async function prepareTopicSummaries(projectId, nodes, items, view) {
   const activeNodes = nodes.filter((node) => !node.archived);
   const paths = new Map(structurePaths(activeNodes).map((node) => [node.id, node.path]));
   const groups = relatedItems(activeNodes, items);
   const [[rows], contextEntries, [preferences]] = await Promise.all([
-    db().execute(`SELECT s.node_id,s.revision,s.summary,s.important_change,s.analysis_status,s.analysis_error,s.generated_at,
+    db().execute(`SELECT s.node_id,s.revision,s.summary,${view?"s.state_json,":""}s.important_change,s.analysis_status,s.analysis_error,s.generated_at,
       IF(p.revision=s.revision,p.completed_count,0) AS progress_completed FROM topic_summaries s
       LEFT JOIN topic_summary_progress p ON p.node_id=s.node_id WHERE s.project_id=?`, [projectId]),
     loadProjectContext(projectId),
@@ -237,6 +238,10 @@ export async function prepareTopicSummaries(projectId, nodes, items) {
     }
     const status = !old || old.revision !== revision || retryWithKey || retryAfterColumnExpansion ? initialStatus : old.analysis_status;
     const current = { node_id: node.id, summary: old?.summary || '', important_change: status === 'completed' ? old?.important_change || '' : '', analysis_status: status, analysis_error: status === 'failed' ? old?.analysis_error : null, generated_at: old?.generated_at || null, progress_completed: old?.revision === revision ? Number(old?.progress_completed || 0) : 0, progress_total: records.length };
+    if(view){
+      const bullets=status==='completed'?readBullets(old,records,!node.parent_id):[];
+      current.brief=buildBrief(records,bullets,view.decisions,view.registry,paths);
+    }
     result.push(current);
     if (hasModelKey() && ['pending', 'processing'].includes(status)) {
       const work = records.reduce((total, item) => total + Number(item.update_count || 0) + 1, 0);

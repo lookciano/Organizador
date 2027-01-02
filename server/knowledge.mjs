@@ -1,3 +1,6 @@
+import {currentDecisions} from './reconciliation.mjs';
+import {structurePaths} from './structural-memory.mjs';
+import {readBullets} from './report-brief.mjs';
 import { db } from './db.mjs';
 import { extractFileText } from './file-text.mjs';
 
@@ -48,7 +51,7 @@ export function rankKnowledge(documents, question, expandedTerms = [], maxChars 
 // The conversational assistant reads the published Living Report, not the raw
 // uploads or the entire update history. Detailed analyses use a separate route.
 export async function loadLivingReportKnowledge(projectId, database = db()) {
-  const [nodes] = await database.execute('SELECT id,parent_id,title FROM structure_nodes WHERE project_id=? AND archived=0', [projectId]);
+  const [nodes] = await database.execute('SELECT id,parent_id,title,EXISTS(SELECT 1 FROM report_decisions d WHERE d.project_id=structure_nodes.project_id AND d.undone_at IS NULL) AS has_reviews FROM structure_nodes WHERE project_id=? AND archived=0', [projectId]);
   const byId = new Map(nodes.map(node => [node.id, node]));
   const path = nodeId => {
     const names = [], seen = new Set();
@@ -56,11 +59,56 @@ export async function loadLivingReportKnowledge(projectId, database = db()) {
     while (node && !seen.has(node.id)) { seen.add(node.id); names.unshift(node.title); node = byId.get(node.parent_id); }
     return names.join(' › ');
   };
+  // Only load identities to validate confirmed report edits. Never read the raw
+  // item text, source files or history in the conversational report route.
+  const projections=new Map();
+  if(Number(nodes[0]?.has_reviews)){
+    const [identities]=await database.execute(`SELECT i.id,i.node_id,i.title,i.updated_at,i.location,e.equipment
+      FROM items i LEFT JOIN equipment_items e ON e.project_id=i.project_id AND e.item_id=i.id
+      WHERE i.project_id=?`,[projectId]);
+    const paths=new Map(structurePaths(nodes).map(n=>[n.id,n.path]));
+    const decisions=await currentDecisions(database,projectId,identities,paths);
+    const edited=new Map(decisions.flatMap(d=>d.sources.map(s=>[s.id,d])));
+    if(edited.size)for(const item of identities){
+      const seen=new Set();
+      let node=byId.get(item.node_id);
+      while(node&&!seen.has(node.id)){
+        if(!projections.has(node.id))projections.set(node.id,{items:[],edits:new Map()});
+        const group=projections.get(node.id);
+        group.items.push(item);
+        if(edited.has(item.id))group.edits.set(item.id,edited.get(item.id));
+        seen.add(node.id);
+        node=byId.get(node.parent_id);
+      }
+    }
+  }
   const documents = [], warnings = [];
   for (const [table, kind] of [['topic_summaries', 'sintese'], ['topic_executive_summaries', 'resumo']]) {
-    const [rows] = await database.execute(`SELECT s.node_id,s.summary,s.generated_at,s.analysis_status${kind === 'sintese' ? ',s.important_change' : ''} FROM ${table} s JOIN structure_nodes n ON n.id=s.node_id AND n.project_id=s.project_id WHERE s.project_id=? AND n.archived=0 AND s.summary<>'' ORDER BY s.node_id LIMIT 1001`, [projectId]);
+    const [rows] = await database.execute(`SELECT s.node_id,s.summary,s.generated_at,s.analysis_status${kind === 'sintese' ? ',s.important_change'+(projections.size?',s.state_json':'') : ''} FROM ${table} s JOIN structure_nodes n ON n.id=s.node_id AND n.project_id=s.project_id WHERE s.project_id=? AND n.archived=0 AND s.summary<>'' ORDER BY s.node_id LIMIT 1001`, [projectId]);
     if (rows.length > 1000) warnings.push('O Relatório vivo excede o limite desta consulta; refine o assunto para conferir os demais tópicos.');
     for (const row of rows.slice(0, 1000)) {
+      const group=projections.get(row.node_id);
+      if(group?.edits.size){
+        if(kind==='resumo')continue; // The saved executive text predates human review.
+        const bullets=readBullets(row,group.items,!byId.get(row.node_id)?.parent_id);
+        const memory=new Map(bullets.map(b=>[b.item_id,b]));
+        const lines=[];
+        for(const d of new Set(group.edits.values())){
+          const original=group.items.find(i=>group.edits.get(i.id)===d);
+          lines.push([original.location,d.title+' — '+d.summary+' (revisado)'].filter(Boolean).join(' · '));
+        }
+        for(const item of group.items){
+          if(group.edits.has(item.id))continue;
+          const bullet=memory.get(item.id);
+          if(!bullet){
+            warnings.push('Parte da síntese não pôde ser conferida após a revisão. Consulte a ficha correspondente.');
+            continue;
+          }
+          lines.push([item.title,bullet.text,...bullet.locations.map(l=>l.name+' — '+l.text)].filter(Boolean).join(' · '));
+        }
+        documents.push({kind,id:row.node_id,node_id:row.node_id,title:path(row.node_id),created_at:row.generated_at,text:lines.join('\n')});
+        continue;
+      }
       documents.push({kind, id:row.node_id, node_id:row.node_id, title:path(row.node_id), created_at:row.generated_at,
         text:[row.summary, row.important_change && `Mudança relevante: ${row.important_change}`].filter(Boolean).join('\n\n')});
       if (row.analysis_status !== 'completed') warnings.push('Algumas sínteses ou resumos ainda estão em atualização. A resposta usa a última versão salva.');

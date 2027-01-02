@@ -62,7 +62,7 @@ export function ProjectHome({project,items,paths,open,report,search,go,children}
     <div className="activity"><div className="studio-row"><h2>{filter?names[filter]:"Últimas atualizações"}</h2><button onClick={report}>Relatório vivo <ArrowUpRight size={15}/></button></div>
       {visible.slice(0,6).map(item=><div className="activity-line" key={item.id}>
         <button onClick={()=>open(item)}><small>{path.get(item.node_id||"")||"Sem categoria"}</small><strong>{item.title}</strong>
-        <span>{item.summary||item.latest_update}</span></button>
+        <span>{item.situation||item.summary||item.latest_update}</span></button>
         <div><span className={"status status-"+item.status}>{late(item)?"Atrasado":labels[item.status]}</span><small>{day(item.updated_at)}</small></div>
       </div>)}
       {!visible.length&&<p>{items.length?"Nenhum assunto nesta seleção.":"Escolha um tópico da estrutura para registrar a primeira informação."}</p>}

@@ -1,3 +1,6 @@
+import {dependencyWarnings} from './subject-identity.mjs';
+import {shortSituation} from './report-brief.mjs';
+import {inspectReport,currentDecisions,decide,previewSources} from './reconciliation.mjs';
 import {contextCheck,reviewMemory} from './structural-memory.mjs';
 import { reportStation } from './report-stations.mjs';
 import { buildStationRegistry } from './stations.mjs';
@@ -17,7 +20,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { db, createProject, initializeDatabase } from './db.mjs';
-import { analyzeProjectMatrix, classifyNode, extractItems, structurePaths } from './ai.mjs';
+import { suggestReportText, analyzeProjectMatrix, classifyNode, extractItems, structurePaths } from './ai.mjs';
 import { extractFileText, MAX_SOURCE_TEXT } from './file-text.mjs';
 import { prepareTopicSummaries, refreshTopicSummariesForProject, retryTopicSummary } from './topic-summaries.mjs';
 import { prepareExecutiveSummaries, retryExecutiveSummary, resumeExecutiveSummaries } from './executive-summaries.mjs';
@@ -137,14 +140,23 @@ app.get('/api/auth/me', requireUser, (req, res) => res.json({ user: req.user }))
 app.get('/api/state', requireUser, run(async (req, res) => {
   const [projects] = await db().execute(
     'SELECT p.id,p.name,p.description,p.created_at,m.role FROM projects p JOIN memberships m ON m.project_id=p.id WHERE m.user_id=? ORDER BY p.created_at DESC', [req.user.id]);
-  const projectId = text(req.query.projectId, 36);
+  let projectId = text(req.query.projectId, 36);
+  if (req.query.topicId !== undefined) {
+    const topicId = String(req.query.topicId);
+    if (!/^[a-zA-Z0-9_-]{1,36}$/.test(topicId)) return fail(res, 404, 'Tópico indisponível');
+    const [[target]] = await db().execute(`SELECT n.project_id FROM structure_nodes n
+      JOIN memberships m ON m.project_id=n.project_id AND m.user_id=?
+      WHERE n.id=? AND n.archived=0 LIMIT 1`, [req.user.id, topicId]);
+    if (!target) return fail(res, 404, 'Tópico indisponível');
+    projectId = target.project_id;
+  }
   if (!projectId) return res.json({ user: req.user, projects });
   const project = projects.find((entry) => entry.id === projectId);
   if (!project) return fail(res, 403, 'Projeto não autorizado');
   const [[nodes], [sources], [items], [members], [invitations], [contextEntries]] = await Promise.all([
     db().execute('SELECT id,parent_id,title,sort_order,archived,created_at FROM structure_nodes WHERE project_id=? ORDER BY sort_order,title', [projectId]),
     db().execute('SELECT s.id,s.title,s.kind,s.body,s.file_name,s.content_type,s.analysis_status,s.analysis_error,s.created_at,(SELECT COUNT(*) FROM source_observations o WHERE o.source_id=s.id AND o.project_id=s.project_id AND o.decision=\'review\') AS review_count,(SELECT COUNT(*) FROM source_observations o WHERE o.source_id=s.id AND o.project_id=s.project_id AND o.decision=\'repeat\') AS repeat_count,u.email AS author_email FROM sources s LEFT JOIN users u ON u.id=s.author_id WHERE s.project_id=? ORDER BY s.created_at DESC LIMIT 200', [projectId]),
-    db().execute('SELECT i.*,s.title AS source_title FROM items i LEFT JOIN sources s ON s.id=i.latest_source_id WHERE i.project_id=? ORDER BY i.updated_at DESC', [projectId]),
+    db().execute('SELECT i.*,s.title AS source_title,f.fact_date FROM items i LEFT JOIN sources s ON s.id=i.latest_source_id LEFT JOIN item_fact_dates f ON f.item_id=i.id AND f.project_id=i.project_id AND f.item_updated_at=i.updated_at WHERE i.project_id=? ORDER BY i.updated_at DESC', [projectId]),
     db().execute('SELECT u.id,u.email,m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.project_id=? ORDER BY m.role,u.email', [projectId]),
     db().execute('SELECT id,email,role,expires_at,accepted_at,created_at FROM invitations WHERE project_id=? ORDER BY created_at DESC LIMIT 100', [projectId]),
     db().execute('SELECT c.id,c.title,c.body,LEFT(c.extracted_text,1200) AS excerpt,c.file_name,c.archived,c.created_at,u.email AS author_email FROM project_context_entries c LEFT JOIN users u ON u.id=c.author_id WHERE c.project_id=? ORDER BY c.created_at DESC,c.id DESC', [projectId]),
@@ -155,18 +167,19 @@ app.get('/api/state', requireUser, run(async (req, res) => {
     for (let start = 0; start < ids.length; start += 400) {
       const batch = ids.slice(start, start + 400);
       const placeholders = batch.map(() => '?').join(',');
-      const [history] = await db().execute(`SELECT u.item_id,u.summary,u.created_at,a.email AS author_email
-        FROM item_updates u LEFT JOIN users a ON a.id=u.author_id
-        WHERE u.item_id IN (${placeholders}) ORDER BY u.item_id,u.created_at DESC,u.id DESC`, batch);
+      // Return one row per item. The full history stays available on demand.
+      const [history] = await db().execute(`SELECT u.item_id,u.summary,u.created_at,a.email AS author_email,r.total
+        FROM (SELECT id,COUNT(*) OVER (PARTITION BY item_id) AS total,
+          ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY created_at DESC,id DESC) AS row_num
+          FROM item_updates WHERE item_id IN (${placeholders})) r
+        JOIN item_updates u ON u.id=r.id LEFT JOIN users a ON a.id=u.author_id WHERE r.row_num=1`, batch);
       for (const update of history) {
         const item = itemById.get(update.item_id);
         if (!item) continue;
-        item.update_count = (item.update_count || 0) + 1;
-        if (item.update_count === 1) {
-          item.latest_update = update.summary;
-          item.latest_update_at = update.created_at;
-          item.latest_update_author = update.author_email;
-        }
+        item.update_count = Number(update.total);
+        item.latest_update = update.summary;
+        item.latest_update_at = update.created_at;
+        item.latest_update_author = update.author_email;
       }
     }
   }
@@ -177,8 +190,6 @@ app.get('/api/state', requireUser, run(async (req, res) => {
     const bySource = new Map(counts.map((row) => [row.source_id, Number(row.topic_count)]));
     for (const source of sources) source.topic_count = bySource.get(source.id) || 0;
   }
-  const topicSummaries = await prepareTopicSummaries(projectId, nodes, items);
-  const executiveSummaries = await prepareExecutiveSummaries(projectId, nodes, topicSummaries);
   const [[equipment],[links]]=await Promise.all([
     db().execute('SELECT item_id,equipment FROM equipment_items WHERE project_id=?',[projectId]),
     db().execute('SELECT origin_id,target_id,kind,shared_at,shared_version,snapshot FROM item_links WHERE project_id=?',[projectId])
@@ -189,16 +200,22 @@ app.get('/api/state', requireUser, run(async (req, res) => {
   const paths=new Map(structurePaths(activeNodes).map(n=>[n.id,n.path]));
   const scopes=new Map();
   for(const item of items){
+    if(item.summary?.length>180)item.situation=shortSituation(item.summary);
     if(byItem.has(item.id))item.equipment=byItem.get(item.id);
     if(!paths.has(item.node_id))continue;
     const key=JSON.stringify([item.node_id,item.location]);
     if(!scopes.has(key))scopes.set(key,reportStation({node_path:paths.get(item.node_id),location:item.location},registry));
     item.report_station=scopes.get(key);
   }
+  const dependencies=dependencyWarnings(items,i=>i.report_station?.names.length===1?i.report_station.names[0]:'');
+  for(const item of items)if(dependencies.has(item.id))item.scope_warning=dependencies.get(item.id);
   const hints=reviewMemory(items,paths,registry);
   for(const item of items)if(hints.has(item.id))item.memory_warning=hints.get(item.id);
   for(const edge of links)if(edge.snapshot)edge.snapshot=JSON.parse(edge.snapshot);
-  res.json({ user: req.user, projects, project, nodes, sources, items, links, members, invitations, contextEntries, topicSummaries, executiveSummaries });
+  const decisions=await currentDecisions(db(),projectId,items,paths);
+  const topicSummaries = await prepareTopicSummaries(projectId,nodes,items,{decisions,registry});
+  const executiveSummaries = await prepareExecutiveSummaries(projectId,nodes,topicSummaries);
+  res.json({ decisions, user: req.user, projects, project, nodes, sources, items, links, members, invitations, contextEntries, topicSummaries, executiveSummaries });
 }));
 
 app.post('/api/projects/:projectId/topics/:nodeId/summary/retry', requireUser, membership, run(async (req, res) => {
@@ -465,7 +482,7 @@ async function processSource(sourceId, projectId) {
   }
   const [[allNodes], [existingItems], contextEntries] = await Promise.all([
     db().execute('SELECT id,parent_id,title FROM structure_nodes WHERE project_id=? AND archived=0', [projectId]),
-    db().execute(`SELECT id,node_id,title,summary,location,discipline,supplier,responsible,due_date,status,updated_at,EXISTS(SELECT 1 FROM item_memory_boundaries b WHERE b.item_id=items.id AND b.project_id=items.project_id) AS corrected FROM items WHERE project_id=?${source.target_node_id ? ' AND node_id=?' : ''} ORDER BY updated_at DESC`, source.target_node_id ? [projectId, source.target_node_id] : [projectId]),
+    db().execute(`SELECT id,node_id,title,summary,location,discipline,supplier,responsible,due_date,status,updated_at,(SELECT e.equipment FROM equipment_items e WHERE e.project_id=items.project_id AND e.item_id=items.id) AS equipment,EXISTS(SELECT 1 FROM item_memory_boundaries b WHERE b.item_id=items.id AND b.project_id=items.project_id) AS corrected FROM items WHERE project_id=?${source.target_node_id ? ' AND node_id=?' : ''} ORDER BY updated_at DESC`, source.target_node_id ? [projectId, source.target_node_id] : [projectId]),
     loadProjectContext(projectId),
   ]);
   const nodeById = new Map(allNodes.map((node) => [node.id, node]));
@@ -481,6 +498,10 @@ async function processSource(sourceId, projectId) {
   }
   try {
     if (source.target_node_id && !nodes.length) throw new Error('O tópico escolhido não está mais disponível');
+    const paths=new Map(structurePaths(allNodes).map(n=>[n.id,n.path]));
+    const approved=await currentDecisions(db(),projectId,existingItems,paths);
+    const references=new Map(approved.flatMap(d=>d.sources.map(s=>[s.id,{title:d.title,summary:d.summary,primary:d.sources[0].id}])));
+    for(const item of existingItems)item.report_memory=references.get(item.id);
     let extracted = await extractItems({ source: { projectId, projectName: source.project_name, title: source.title, body: source.body, fileData: source.file_data, contentType: source.content_type, fileName: source.file_name }, nodes, existingItems, preferredNodeId: source.target_node_id, contextEntries });
     if (source.target_node_id && !extracted.length) {
       extracted = [{ existingItemId: '', nodeId: source.target_node_id, title: text(source.body.split(/\r?\n/)[0], 120) || `Atualização em ${nodes.at(-1).title}`, summary: text(source.body, 5000), location: '', discipline: '', supplier: '', responsible: '', status: 'informativo', dueDate: '', attention: false, confidence: 0.5, evidence: text(source.body, 2000) }];
@@ -801,6 +822,24 @@ app.get('/api/projects/:projectId/items/:itemId/updates', requireUser, membershi
   if (!items.length) return fail(res, 404, 'Assunto não encontrado');
   const [updates] = await db().execute('SELECT u.*,s.title AS source_title,a.email AS author_email FROM item_updates u LEFT JOIN sources s ON s.id=u.source_id LEFT JOIN users a ON a.id=u.author_id WHERE u.item_id=? ORDER BY u.created_at DESC,u.id DESC', [req.params.itemId]);
   res.json({ updates });
+}));
+
+app.get('/api/projects/:projectId/reconciliation',requireUser,membership,run(async(req,res)=>{
+  res.json(await inspectReport(db(),req.params.projectId));
+}));
+const reviewRequests=new Set();
+app.post('/api/projects/:projectId/reconciliation/preview',requireUser,membership,run(async(req,res)=>{
+  if(reviewRequests.has(req.user.id)||reviewRequests.size>=3)return fail(res,429,'Aguarde a análise em andamento.');
+  reviewRequests.add(req.user.id);
+  try{
+    const records=await previewSources(db(),req.params.projectId,req.body?.sources);
+    if(!process.env.OPENROUTER_API_KEY&&!process.env.OPENAI_API_KEY)return fail(res,503,'IA indisponível. Você pode revisar manualmente.');
+    try{res.json(await suggestReportText(records));}
+    catch{return fail(res,502,'Não foi possível gerar a sugestão. O texto foi preservado.');}
+  }finally{reviewRequests.delete(req.user.id);}
+}));
+app.post('/api/projects/:projectId/reconciliation',requireUser,membership,run(async(req,res)=>{
+  res.json(await decide(db(),req.params.projectId,req.user.id,req.body));
 }));
 
 app.get('/api/projects/:projectId/history', requireUser, membership, run(async (req, res) => {

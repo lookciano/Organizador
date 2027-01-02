@@ -33,7 +33,7 @@ async function preview(project,user,{nodeId,itemId,message}){
   const snapshot={topic,nodes:[topic],items:[item],registry};
   const due=weekdayDeadline(message);
   const {id,node_id,title,summary,consolidated_text,previous_fact_date,status,due_date,attention,location,supplier,discipline,responsible}=item;
-  const target={id,node_id,title,summary,consolidated_text,previous_fact_date,status,due_date,attention:!!attention,location,supplier,discipline,responsible,equipment:identity?.equipment};
+  const target={id,node_id,title,summary,consolidated_text,previous_fact_date,status,due_date,attention:!!attention,location,supplier,discipline,responsible,equipment:identity?.equipment,report_memory:item.report_memory};
   const references=due?[]:await sharedContext(db(),project,nodeId,item.id);
   const plan=due?{
     intent:'correct',confidence:1,message:'Prazo atualizado.',question:'',style:'unchanged',
