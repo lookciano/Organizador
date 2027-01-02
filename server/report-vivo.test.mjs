@@ -53,6 +53,10 @@ test('acesso, contexto, histórico, correção e disputa de versões',async t=>{
  assert.equal((await send('dúvida',3)).status,422)
  assert.equal((await send('erro',3)).status,502)
  assert.equal(rows.length,3)
+ assert.equal((await send('caixa antiga',0,'6.T.TELECOM')).status,400)
+ assert.equal((await send('fibra',0,'6.T.TEL')).status,201)
+ assert.equal((await send('câmeras',0,'6.T.CFTV')).status,201)
+ assert.notEqual(rows.at(-2).topic,rows.at(-1).topic)
  assert.equal(JSON.parse(rows.at(-1).summary)[0].site,'Teste')
 })
 test('a disciplina encerra o ramo e preserva o histórico anterior',()=>{
@@ -69,4 +73,14 @@ test('a disciplina encerra o ramo e preserva o histórico anterior',()=>{
  assert.deepEqual(before[1].items.map(x=>x.text),['novo','Estrutura — pendente'])
  const after=disciplineHistory([old,current,{...current,seq:3,previous_seq:2,items:[{text:'resolvido'}]}],legacy)
  assert.deepEqual(after.at(-1).items,[{text:'resolvido'}])
+})
+
+test('cinco disciplinas independentes, com o histórico conjunto somente para leitura',()=>{
+ const {tree}=loadReport(env.REPORT_STRUCTURE_GZ)
+ const fields=tree.projectSites[0].children
+ assert.deepEqual(fields.map(f=>f.label),['Civil','Eletromecânico','Elétrico','Telecom','CFTV'])
+ assert.ok(fields.every(f=>!f.children.length))
+ assert.equal(fields[3].archive,'6.T.TELECOM')
+ assert.equal(fields[4].archive,fields[3].archive)
+ assert.ok(!tree.names[fields[3].archive])
 })

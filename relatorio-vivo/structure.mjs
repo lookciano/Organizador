@@ -21,6 +21,8 @@ const stations=['Ceará Mirim II','Ourolândia II','Pau Ferro','Garanhuns II','J
 const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/ouruland/g,'ouroland').replace(/[^a-z0-9]+/g,' ').trim()
 const projectNodes={}
 const projectSites=[]
+// TELECOM is reserved for the historical combined discipline.
+const fields=[['CIV','Civil'],['ELM','Eletromecânico'],['ELE','Elétrico'],['TEL','Telecom'],['CFTV','CFTV']]
 for(const p of projects){
  const site=p.site==='Jussiape'?p.site+' · '+p.lot:p.site
  const sid='6.'+p.code.split(' ')[1]
@@ -34,11 +36,10 @@ for(const p of projects){
  const station=node(sid,site,'5.'+lot.slice(-1)+'.'+index,lot+' / '+p.code+' · '+p.site)
  station.tie=ties[p.code]||''
  projectSites.push(station)
- for(const [j,key] of Object.keys(p.groups).entries()){
-   const title=key+' · '+disciplines[key]
+ for(const [j,[key,title]] of fields.entries()){
    const group=node(sid+'.'+key,title,station.num+'.'+(j+1),station.path+' / '+title)
+   if(key==='TEL'||key==='CFTV')group.archive=sid+'.TELECOM'
    station.children.push(group)
-
  }
 }
 

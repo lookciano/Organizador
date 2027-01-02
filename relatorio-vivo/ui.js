@@ -67,7 +67,11 @@ function editor(id,history=false){
  box.value=drafts[id]||''
  $('.error').textContent=''
  $('dialog details').open=history
- $('#history').innerHTML=rows.filter(r=>r.topic===id).reverse().map(r=>'<div class="log"><small>'+esc(r.author)+' · '+new Date(r.time).toLocaleString('pt-BR')+'</small>'+esc(r.msg)+'</div>').join('')||'<p>Sem registros neste item.</p>'
+ const logs=key=>rows.filter(r=>r.topic===key).reverse().map(r=>'<div class="log"><small>'+esc(r.author)+' · '+new Date(r.time).toLocaleString('pt-BR')+'</small>'+esc(r.msg)+'</div>').join('')
+ const archive=projectNodes[id]?.archive
+ const previous=archive?logs(archive):''
+ $('#history').innerHTML=(logs(id)||'<p>Sem registros neste item.</p>')+
+   (previous?'<h3>Histórico anterior · Telecom e CFTV</h3><small>Registros da antiga caixa conjunta, apenas para consulta.</small>'+previous:'')
  dlg.showModal()
  if(history)$('dialog details').scrollIntoView();else box.focus()
 }
