@@ -95,12 +95,12 @@ async function sync(){
  try{
  const r=await fetch('/relatorio-vivo/api'),data=await r.json()
  if(token!==request)return
- if(r.status===401){location.replace('/relatorio-vivo/entrar');return}
- if(r.status===403){location.replace('/relatorio-vivo');return}
+ if(r.status===401){location.replace('/');return}
+ if(r.status===403){location.replace('/');return}
  if(!r.ok)throw Error(data.error)
  let changed=!loaded||rows.length!==data.rows.length||ai!==data.ai
  rows=data.rows;ai=data.ai;loaded=true
- $('#status').textContent=ai?'IA ativa':'Modo básico'
+ $('#status').textContent=ai?'IA configurada':'IA indisponível'
  if(changed)render()
  }catch(e){$('#status').textContent='Sem conexão';if(!loaded)$('#report').textContent=e.message}
 }
@@ -120,7 +120,4 @@ $('form').onsubmit=async e=>{
 }
 render();sync();setInterval(()=>{if(!document.hidden)sync()},12000)
 
-$('#logout').onclick=async()=>{
- const r=await fetch('/api/auth/logout',{method:'POST'})
- if(r.ok)location.replace('/relatorio-vivo/entrar')
-}
+$('#back').onclick=()=>location.assign('/')

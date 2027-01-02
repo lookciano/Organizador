@@ -10,9 +10,7 @@ let activeDatabase;
 function connectionOptions(includeDatabase = true) {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL não configurada');
   const url = new URL(process.env.DATABASE_URL);
-  const requested = activeDatabase || decodeURIComponent(url.pathname.slice(1));
-  const database = process.env.REPORT_ONLY === 'true' && ['', 'sys', 'mysql', 'information_schema', 'performance_schema'].includes(requested.toLowerCase())
-    ? 'organizador' : requested;
+  const database = activeDatabase || decodeURIComponent(url.pathname.slice(1));
   return {
     host: url.hostname,
     port: Number(url.port || 4000),

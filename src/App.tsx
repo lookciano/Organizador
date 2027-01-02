@@ -262,6 +262,9 @@ export default function App() {
         <option value="">Selecionar projeto</option>
         {state.projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
       </select>
+      <button type="button" className="development-project" onClick={() => {
+        if (leaveReview()) window.location.assign("/relatorio-vivo");
+      }}><PanelsTopLeft size={17} aria-hidden="true"/>Projeto em desenvolvimento</button>
       <nav aria-label="Navegação principal">{nav(views.slice(0,5))}</nav>
       {project&&<ProjectTree key={project.id} nodes={nodes} selected={view==="topic"?topicId:""} go={go} edit={()=>navigate("structure")}/>}
       <div className="rail-end"><details open={views.slice(5).some(v=>v.id===view)}><summary><Settings2 size={17}/>Ferramentas e ajustes</summary>{nav(views.slice(5))}</details>

@@ -20,14 +20,14 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { db, createProject, initializeDatabase } from './db.mjs';
-import { suggestReportText, analyzeProjectMatrix, classifyNode, extractItems, structurePaths } from './ai.mjs';
+import { registerReport } from "../relatorio-vivo/routes.mjs";
+import { requestAnalysis, suggestReportText, analyzeProjectMatrix, classifyNode, extractItems, structurePaths } from './ai.mjs';
 import { extractFileText, MAX_SOURCE_TEXT } from './file-text.mjs';
 import { prepareTopicSummaries, refreshTopicSummariesForProject, retryTopicSummary } from './topic-summaries.mjs';
 import { prepareExecutiveSummaries, retryExecutiveSummary, resumeExecutiveSummaries } from './executive-summaries.mjs';
 import { exportStructureCsv, planStructureImport, structureRevision } from './structure-csv.mjs';
 import { loadProjectContext, projectContextWindow } from './project-context.mjs';
 
-const reportOnly = process.env.REPORT_ONLY === 'true';
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '12mb' }));
@@ -124,18 +124,7 @@ async function membership(req, res, next) {
   } catch (error) { next(error); }
 }
 
-if (reportOnly || process.env.REPORT_STRUCTURE_GZ) {
-  const { registerReport } = await import('../relatorio-vivo/routes.mjs');
-  const { requestAnalysis } = await import('./ai.mjs');
-  registerReport(app, { db, requireUser, run, analyze: requestAnalysis });
-}
-if (reportOnly) {
-  app.get('/', (_req, res) => res.redirect('/relatorio-vivo'));
-  app.get('/health', (_req, res) => res.json({ ok: true }));
-  app.use((_req, res) => res.sendStatus(404));
-  app.use((_error, _req, res, _next) => fail(res, 500, 'Não foi possível concluir a operação'));
-}
-
+registerReport(app, { db, requireUser, run, analyze: requestAnalysis });
 registerSecondBrainRoutes(app, requireUser, membership, run);
 registerAssistant(app,requireUser,membership,run,updateTopicSummaries);
 app.post('/api/projects/:projectId/connections',requireUser,membership,run(async(req,res)=>{
@@ -881,7 +870,6 @@ app.use((error, _req, res, _next) => {
   return fail(res, 500, 'Não foi possível concluir a operação');
 });
 
-if (!reportOnly) {
 await initializeDatabase();
 if(process.env.OPENROUTER_API_KEY||process.env.OPENAI_API_KEY){
   const recovered=await recoverIncompleteTopicSummaries(db());
@@ -892,6 +880,5 @@ for (const source of unfinishedSources) void startSourceProcessing(source.id, so
 const [unfinishedSummaries] = await db().execute("SELECT DISTINCT project_id FROM topic_summaries WHERE analysis_status IN ('pending','processing') OR (analysis_status='failed' AND analysis_error LIKE '%Data too long for column%')");
 for (const project of unfinishedSummaries) updateTopicSummaries(project.project_id);
 void resumeExecutiveSummaries().catch((error) => console.error('Falha ao retomar resumos executivos:', error));
-}
 const port = Number(process.env.PORT || 10000);
 app.listen(port, process.env.HOST || '0.0.0.0', () => console.log(`Organizador disponível na porta ${port}`));

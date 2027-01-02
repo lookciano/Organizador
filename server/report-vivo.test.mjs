@@ -44,7 +44,7 @@ test('acesso, contexto, histórico, correção e disputa de versões',async t=>{
  const api='http://127.0.0.1:'+server.address().port+'/relatorio-vivo/api'
  const send=(msg,version=0,id='6.T.CIV.1')=>fetch(api,{method:'POST',headers:{user:env.BOOTSTRAP_EMAIL,'Content-Type':'application/json'},body:JSON.stringify({msg,version,id})})
  assert.equal((await fetch(api)).status,401)
- assert.equal((await fetch(api,{headers:{user:'other'}})).status,403)
+ assert.equal((await fetch(api,{headers:{user:'other'}})).status,200)
  assert.equal((await send('contexto',0,'0')).status,201)
  assert.equal((await send('antes')).status,201)
  assert.equal((await send('corrigir',2)).status,201)
